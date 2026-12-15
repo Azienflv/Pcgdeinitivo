@@ -133,20 +133,21 @@ if (typeof supabase !== "undefined" && SUPABASE_URL && SUPABASE_ANON_KEY) {
 // =======================
 // 📧 NOTIFICACIONES POR CORREO (Zoho, vía Edge Function)
 // =======================
-// No detiene ni rompe el guardado si el correo falla: solo avisa en consola.
-async function notificarCliente(tipo, datos) {
+// La función lee la reserva en la base de datos y arma el voucher:
+// aquí solo se manda tipo ("nueva" | "voucher" | "editada" | "cancelada"),
+// fuente ("panel" = tabla reservas, "web" = tabla reservations) e id.
+// No detiene ni rompe el guardado si el correo falla. Devuelve true/false.
+async function notificarCliente(tipo, fuente, id) {
   try {
-    if (!datos.to) {
-      console.warn("No se envió notificación: la reserva no tiene email.");
-      return;
-    }
     const { data, error } = await supabaseClient.functions.invoke("notificar-reserva", {
-      body: { tipo, ...datos }
+      body: { tipo, fuente, id }
     });
     if (error) throw error;
     console.log("Notificación enviada:", data);
+    return !!data?.ok;
   } catch (err) {
     console.error("No se pudo enviar la notificación al cliente:", err);
+    return false;
   }
 }
 
@@ -1453,13 +1454,24 @@ async function guardarReserva(e) {
   };
 
   try {
-    const { error } = await supabaseClient
+    const { data: creada, error } = await supabaseClient
       .from("reservas")
-      .insert([reserva]);
+      .insert([reserva])
+      .select("id")
+      .single();
 
     if (error) throw error;
 
-    alert("Reserva guardada en la nube ✅");
+    let aviso = "Reserva guardada en la nube ✅";
+
+    if (reserva.email && creada?.id) {
+      const enviado = await notificarCliente("nueva", "panel", creada.id);
+      aviso += enviado
+        ? `\n\nVoucher enviado a ${reserva.email} ✉️`
+        : "\n\n⚠️ No se pudo enviar el voucher por correo. Puedes reenviarlo desde el botón ✉️ Email.";
+    }
+
+    alert(aviso);
     mostrarReservas();
   } catch (err) {
     console.error("Error guardando reserva:", err);
@@ -1836,16 +1848,7 @@ async function guardarEdicionReserva(id) {
 
     if (error) throw error;
 
-    notificarCliente("editada", {
-      to: reservaActualizada.email,
-      cliente: reservaActualizada.cliente,
-      excursion: reservaActualizada.excursion,
-      fecha: reservaActualizada.fecha,
-      hotel: reservaActualizada.hotel,
-      adultos: reservaActualizada.adultos,
-      ninos: reservaActualizada.ninos,
-      precio: reservaActualizada.precio
-    });
+    if (reservaActualizada.email) notificarCliente("editada", "panel", id);
 
     alert("Reserva actualizada ✅");
     mostrarReservas();
@@ -1932,19 +1935,13 @@ async function guardarEdicionReservaWeb(id, originalTourSlug) {
 
     if (error) throw error;
 
-    notificarCliente(
-      reservaActualizada.status === "cancelled" ? "cancelada" : "editada",
-      {
-        to: reservaActualizada.email,
-        cliente: reservaActualizada.client_name,
-        excursion: reservaActualizada.tour_name,
-        fecha: reservaActualizada.selected_date,
-        hotel: reservaActualizada.hotel_name,
-        adultos: reservaActualizada.adults,
-        ninos: reservaActualizada.children,
-        precio: reservaActualizada.total
-      }
-    );
+    if (reservaActualizada.email) {
+      notificarCliente(
+        reservaActualizada.status === "cancelled" ? "cancelada" : "editada",
+        "web",
+        id
+      );
+    }
 
     alert("Reserva web actualizada ✅");
     mostrarReservas();
@@ -1961,9 +1958,14 @@ async function eliminarReserva(id) {
   try {
     const { data: reservaAEliminar } = await supabaseClient
       .from("reservas")
-      .select("*")
+      .select("id, email")
       .eq("id", id)
       .single();
+
+    // El aviso se envía ANTES de borrar: la función necesita leer la reserva.
+    if (reservaAEliminar?.email) {
+      await notificarCliente("cancelada", "panel", id);
+    }
 
     const { error } = await supabaseClient
       .from("reservas")
@@ -1971,13 +1973,6 @@ async function eliminarReserva(id) {
       .eq("id", id);
 
     if (error) throw error;
-
-    if (reservaAEliminar) {
-      notificarCliente("cancelada", {
-        to: reservaAEliminar.email,
-        cliente: reservaAEliminar.cliente
-      });
-    }
 
     alert("Reserva eliminada ✅");
     mostrarReservas();
@@ -2371,59 +2366,31 @@ async function verVoucherWeb(id) {
 // ✉️ EMAIL
 // =======================
 async function enviarEmail(id) {
-  try {
-    const r = await fetchReservaById(id);
-
-    let asunto = "Confirmación de Reserva - Punta Cana Going";
-    let cuerpo = `Hola ${r.cliente},
-
-Tu reserva está confirmada:
-
-Excursión: ${r.excursion}
-Hotel: ${r.hotel}
-Fecha: ${r.fecha}
-Pickup: ${r.pickup}
-Total: $${r.precio}
-
-Gracias por elegir Punta Cana Going 🌴`;
-
-    let mailto = `mailto:${r.email}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
-    window.open(mailto);
-  } catch (err) {
-    console.error("Error enviando email:", err);
-    alert("No se pudo abrir el email ⚠️");
+  // Envía el voucher por correo desde booking@puntacanagoing.com (Zoho)
+  const r = await fetchReservaById(id).catch(() => null);
+  if (!r?.email) {
+    alert("Esta reserva no tiene email ⚠️");
+    return;
   }
+  if (!confirm(`¿Enviar el voucher a ${r.email}?`)) return;
+
+  const enviado = await notificarCliente("voucher", "panel", id);
+  alert(enviado ? `Voucher enviado a ${r.email} ✅` : "No se pudo enviar el voucher ⚠️ (revisa la consola)");
 }
 
 async function enviarEmailWeb(id) {
-  try {
-    const reservaWeb = await fetchWebReservationById(id);
-    const r = normalizeVoucherData(reservaWeb, "web");
-
-    let asunto = "Confirmación de Reserva - Punta Cana Going";
-    let cuerpo = `Hola ${r.cliente},
-
-Tu reserva está confirmada:
-
-Excursión: ${r.excursion}
-Hotel: ${r.hotel}
-Fecha: ${r.fecha}
-Pickup: ${r.pickup}
-Total: $${r.precio}
-
-Gracias por elegir Punta Cana Going 🌴`;
-
-    let mailto = `mailto:${r.email}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
-    window.open(mailto);
-  } catch (err) {
-    console.error("Error enviando email web:", err);
-    alert("No se pudo abrir el email ⚠️");
+  // Envía el voucher por correo desde booking@puntacanagoing.com (Zoho)
+  const r = await fetchWebReservationById(id).catch(() => null);
+  if (!r?.email) {
+    alert("Esta reserva no tiene email ⚠️");
+    return;
   }
+  if (!confirm(`¿Enviar el voucher a ${r.email}?`)) return;
+
+  const enviado = await notificarCliente("voucher", "web", id);
+  alert(enviado ? `Voucher enviado a ${r.email} ✅` : "No se pudo enviar el voucher ⚠️ (revisa la consola)");
 }
 
-// =======================
-// 📄 PDF
-// =======================
 async function generarPDFFromElement(element) {
   const { jsPDF } = window.jspdf;
 
