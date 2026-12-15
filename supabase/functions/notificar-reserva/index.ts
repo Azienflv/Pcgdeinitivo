@@ -22,7 +22,8 @@ const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 const FROM_ADDRESS = "booking@puntacanagoing.com";
 const WHATSAPP = "18293319938";
-const LOGO_URL = "https://www.puntacanagoing.com/assets/imagines/logo.png";
+const WEB_URL = "https://www.puntacanagoing.com";
+const LOGO_URL = `${WEB_URL}/assets/imagines/logo.png`;
 const VENTANA_WEB_MIN = 15;
 
 const corsHeaders = {
@@ -263,13 +264,17 @@ function buildEmail(tipo: string, v: Voucher): { subject: string; html: string }
 
   const html = `
 <!DOCTYPE html>
-<html><body style="margin:0;padding:0;background:#f1f5f9;">
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f1f5f9;">
   <table role="presentation" width="100%" style="background:#f1f5f9;padding:24px 12px;">
     <tr><td align="center">
       <table role="presentation" width="100%" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;">
-        <tr><td style="background:#0f172a;padding:22px 24px;text-align:center;">
-          <img src="${LOGO_URL}" alt="Punta Cana Going Tours" width="90" style="display:block;margin:0 auto 8px;">
-          <div style="color:#cbd5e1;font-size:12px;letter-spacing:1px;">PREMIUM TOURS &amp; EXPERIENCES</div>
+        <tr><td style="background:#ffffff;padding:20px 24px 16px;text-align:center;border-bottom:4px solid #0ea5e9;">
+          <a href="${WEB_URL}" style="text-decoration:none;">
+            <img src="${LOGO_URL}" alt="Punta Cana Going Tours" width="180" style="display:block;margin:0 auto;border:0;max-width:180px;height:auto;">
+          </a>
+          <div style="color:#1e3a8a;font-size:11px;letter-spacing:2px;font-weight:700;margin-top:4px;">PREMIUM TOURS &amp; EXPERIENCES</div>
+          <a href="${WEB_URL}" style="display:inline-block;margin-top:10px;color:#0284c7;font-size:14px;font-weight:700;text-decoration:none;">www.puntacanagoing.com &rarr;</a>
         </td></tr>
         <tr><td style="padding:24px;">
           <table role="presentation" width="100%"><tr>
