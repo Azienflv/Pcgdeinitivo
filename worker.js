@@ -1,4 +1,4 @@
-const CACHE_NAME = "pcg-tours-v7"; // 🔥 cambia versión cada vez que actualices
+const CACHE_NAME = "pcg-tours-v8"; // 🔥 cambia versión cada vez que actualices
 
 const ASSETS = [
   "./",
@@ -52,6 +52,12 @@ self.addEventListener("activate", (event) => {
 // 🌐 FETCH (ESTRATEGIA INTELIGENTE)
 // =======================
 self.addEventListener("fetch", (event) => {
+  // Solo archivos del propio panel (GET, mismo dominio). Las llamadas a
+  // Supabase y a otros servicios pasan directo: nunca se guardan en caché
+  // (contienen datos de clientes y deben estar siempre al día).
+  const url = new URL(event.request.url);
+  if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
+
   event.respondWith(
     fetch(event.request)
       .then((response) => {

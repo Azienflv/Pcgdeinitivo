@@ -517,7 +517,11 @@ function getEstadoBadge(estado) {
     return `<span class="badge badge-manual">Manual</span>`;
   }
 
-  return `<span class="badge badge-default">${estado || "-"}</span>`;
+  if (value === "cancelled") {
+    return `<span class="badge badge-default" style="background:#fee2e2;color:#b91c1c;">Cancelled</span>`;
+  }
+
+  return `<span class="badge badge-default">${esc(estado || "-")}</span>`;
 }
 
 function getFuenteBadge(fuente) {
@@ -1519,6 +1523,7 @@ async function mostrarReservas() {
           <option value="pending_payment">Pending Payment</option>
           <option value="paid">Paid</option>
           <option value="confirmed">Confirmed</option>
+          <option value="cancelled">Cancelled</option>
         </select>
       </div>
 
@@ -1571,14 +1576,14 @@ async function mostrarReservas() {
 
         tabla += `
           <tr>
-            <td>${r.cliente}</td>
-            <td>${r.telefono}</td>
-            <td>${r.hotel}</td>
-            <td>${r.habitacion}</td>
-            <td>${r.excursion}</td>
-            <td>${r.pickup}</td>
-            <td>${r.fecha}</td>
-            <td>$${r.precio}</td>
+            <td>${esc(r.cliente)}</td>
+            <td>${esc(r.telefono)}</td>
+            <td>${esc(r.hotel)}</td>
+            <td>${esc(r.habitacion)}</td>
+            <td>${esc(r.excursion)}</td>
+            <td>${esc(r.pickup)}</td>
+            <td>${esc(r.fecha)}</td>
+            <td>$${esc(r.precio)}</td>
             <td>${getEstadoBadge(r.estado)}</td>
             <td>${getFuenteBadge(r.fuente)}</td>
             <td>${acciones}</td>
@@ -1627,9 +1632,17 @@ async function editarReserva(id) {
     const productos = await fetchProductos();
     const hoteles = await fetchHoteles();
 
-    let opcionesExc = productos.map(p =>
-  `<option value="${p.slug || p.nombre}">${p.nombre}</option>`
-).join("");
+    // Las reservas viejas pueden tener el slug o el nombre: se acepta cualquiera.
+    const productoActual = productos.find(p =>
+      (reserva.producto_id && p.id === reserva.producto_id) ||
+      p.slug === reserva.excursion || p.nombre === reserva.excursion
+    );
+
+    let opcionesExc = productos.map(p => {
+      const valor = p.slug || p.nombre;
+      const sel = productoActual && productoActual.id === p.id ? "selected" : "";
+      return `<option value="${esc(valor)}" ${sel}>${esc(p.nombre)}</option>`;
+    }).join("");
 
     let opcionesHoteles = hoteles.map(h =>
       `<option value="${h.nombre}" ${h.nombre === reserva.hotel ? "selected" : ""}>${h.nombre}</option>`
@@ -1639,9 +1652,9 @@ async function editarReserva(id) {
       <h2>Editar Reserva</h2>
 
       <form id="editReservaForm">
-        <input type="text" id="edit_cliente" placeholder="Nombre del cliente" value="${reserva.cliente || ""}" required>
-        <input type="tel" id="edit_telefono" placeholder="Teléfono" value="${reserva.telefono || ""}" required>
-        <input type="email" id="edit_email" placeholder="Email" value="${reserva.email || ""}" required>
+        <input type="text" id="edit_cliente" placeholder="Nombre del cliente" value="${esc(reserva.cliente || "")}" required>
+        <input type="tel" id="edit_telefono" placeholder="Teléfono" value="${esc(reserva.telefono || "")}" required>
+        <input type="email" id="edit_email" placeholder="Email" value="${esc(reserva.email || "")}" required>
 
         <select id="edit_hotel" required>
           <option value="">Seleccionar hotel</option>
@@ -1653,17 +1666,17 @@ async function editarReserva(id) {
           ${opcionesExc}
         </select>
 
-        <input type="number" id="edit_adultos" placeholder="Adultos" min="1" value="${reserva.adultos || 1}" required>
-        <input type="number" id="edit_ninos" placeholder="Niños" min="0" value="${reserva.ninos || 0}">
+        <input type="number" id="edit_adultos" placeholder="Adultos" min="1" value="${esc(reserva.adultos || 1)}" required>
+        <input type="number" id="edit_ninos" placeholder="Niños" min="0" value="${esc(reserva.ninos || 0)}">
 
         <label>Pick Up Time</label>
         <select id="edit_pickup" required>
           <option value="">Seleccionar pickup</option>
         </select>
 
-        <input type="date" id="edit_fecha" value="${reserva.fecha || ""}" required>
+        <input type="date" id="edit_fecha" value="${esc(reserva.fecha || "")}" required>
 
-        <input type="number" id="edit_precio" placeholder="Precio total" value="${reserva.precio || 0}" min="0" step="0.01">
+        <input type="number" id="edit_precio" placeholder="Precio total" value="${esc(reserva.precio || 0)}" min="0" step="0.01">
 
 <label style="display:flex; align-items:center; gap:8px; font-size:14px;">
   <input type="checkbox" id="edit_precioManual" style="width:auto;">
@@ -1671,20 +1684,23 @@ async function editarReserva(id) {
 </label>
 
         <label>Descuento ($)</label>
-        <input type="number" id="edit_descuento" value="${reserva.descuento || 0}" min="0">
+        <input type="number" id="edit_descuento" value="${esc(reserva.descuento || 0)}" min="0">
 
         <button type="submit">💾 Guardar Cambios</button>
         <button type="button" onclick="mostrarReservas()">⬅ Volver</button>
       </form>
     `;
 
-    document.getElementById("edit_excursion").addEventListener("change", () => autoDatosEdicion(reserva.pickup));
-    document.getElementById("edit_hotel").addEventListener("change", () => autoDatosEdicion(reserva.pickup));
-    document.getElementById("edit_adultos").addEventListener("input", () => autoDatosEdicion(reserva.pickup));
-    document.getElementById("edit_ninos").addEventListener("input", () => autoDatosEdicion(reserva.pickup));
-    document.getElementById("edit_descuento").addEventListener("input", () => autoDatosEdicion(reserva.pickup));
+    const recalcular = () => autoDatosEdicion(reserva.pickup, true);
+    document.getElementById("edit_excursion").addEventListener("change", recalcular);
+    document.getElementById("edit_hotel").addEventListener("change", recalcular);
+    document.getElementById("edit_adultos").addEventListener("input", recalcular);
+    document.getElementById("edit_ninos").addEventListener("input", recalcular);
+    document.getElementById("edit_descuento").addEventListener("input", recalcular);
+    document.getElementById("edit_precioManual").addEventListener("change", recalcular);
 
-    await autoDatosEdicion(reserva.pickup);
+    // Al abrir solo se cargan los pickups: el precio guardado no se toca.
+    await autoDatosEdicion(reserva.pickup, false);
 
     document.getElementById("editReservaForm")
       .addEventListener("submit", function(e) {
@@ -1696,27 +1712,6 @@ async function editarReserva(id) {
     console.error("Error cargando reserva para editar:", err);
     alert("No se pudo cargar la reserva ⚠️");
   }
-}
-
-async function fetchWebReservations() {
-  const { data, error } = await supabaseClient
-    .from("reservations")
-    .select("*")
-    .order("created_at", { ascending: false });
-
-  if (error) throw error;
-  return data || [];
-}
-
-async function fetchWebReservationById(id) {
-  const { data, error } = await supabaseClient
-    .from("reservations")
-    .select("*")
-    .eq("id", id)
-    .single();
-
-  if (error) throw error;
-  return data;
 }
 
 function normalizePanelReservation(r) {
@@ -1762,7 +1757,7 @@ function normalizeWebReservation(r) {
 // =======================
 // ⚡ AUTO DATOS EDICIÓN
 // =======================
-async function autoDatosEdicion(pickupActual = "") {
+async function autoDatosEdicion(pickupActual = "", recalcularPrecio = true) {
   try {
     const productos = await fetchProductos();
     const hoteles = await fetchHoteles();
@@ -1780,12 +1775,12 @@ async function autoDatosEdicion(pickupActual = "") {
     // =====================
     // 💰 CALCULAR PRECIO
     // =====================
-    if (producto) {
-      let total = (adultos * producto.adulto) + (ninos * producto.nino);
+    const precioManual = document.getElementById("edit_precioManual")?.checked;
+
+    if (recalcularPrecio && !precioManual && producto) {
+      let total = (adultos * (parseFloat(producto.adulto) || 0)) + (ninos * (parseFloat(producto.nino) || 0));
       total = Math.max(0, total - descuento);
       document.getElementById("edit_precio").value = total;
-    } else {
-      document.getElementById("edit_precio").value = "";
     }
 
     // =====================
@@ -1801,20 +1796,24 @@ async function autoDatosEdicion(pickupActual = "") {
 
       if (horariosObj && typeof horariosObj === "object" && !Array.isArray(horariosObj)) {
         Object.entries(horariosObj).forEach(([horaTour, pickup]) => {
-          if (pickup && pickup.trim() !== "") {
+          if (pickup && String(pickup).trim() !== "") {
             pickupSelect.innerHTML += `
-              <option value="${pickup}">
-                ${horaTour} → ${pickup}
+              <option value="${esc(pickup)}">
+                ${esc(horaTour === "default" ? pickup : `${horaTour} → ${pickup}`)}
               </option>
             `;
           }
         });
       }
 
-      // ✅ Mantener seleccionado el pickup actual
-      if (pickupActual) {
-        pickupSelect.value = pickupActual;
+    }
+
+    // ✅ Mantener el pickup actual aunque ya no esté en la lista del hotel
+    if (pickupActual) {
+      if (![...pickupSelect.options].some(o => o.value === pickupActual)) {
+        pickupSelect.innerHTML += `<option value="${esc(pickupActual)}">${esc(pickupActual)}</option>`;
       }
+      pickupSelect.value = pickupActual;
     }
 
   } catch (err) {
@@ -1867,21 +1866,21 @@ async function editarReservaWeb(id) {
       <h2>Editar Reserva Web</h2>
 
       <form id="editReservaWebForm">
-        <input type="text" id="edit_web_cliente" placeholder="Nombre del cliente" value="${reserva.client_name || ""}" required>
-        <input type="tel" id="edit_web_telefono" placeholder="Teléfono" value="${reserva.phone || ""}" required>
-        <input type="email" id="edit_web_email" placeholder="Email" value="${reserva.email || ""}" required>
+        <input type="text" id="edit_web_cliente" placeholder="Nombre del cliente" value="${esc(reserva.client_name || "")}" required>
+        <input type="tel" id="edit_web_telefono" placeholder="Teléfono" value="${esc(reserva.phone || "")}" required>
+        <input type="email" id="edit_web_email" placeholder="Email" value="${esc(reserva.email || "")}" required>
 
-        <input type="text" id="edit_web_hotel" placeholder="Hotel" value="${reserva.hotel_name || ""}" required>
-        <input type="text" id="edit_web_excursion" placeholder="Excursión" value="${reserva.tour_name || reserva.tour_slug || ""}" required>
-        <input type="text" id="edit_web_pickup" placeholder="Pickup" value="${reserva.pickup_time || ""}">
+        <input type="text" id="edit_web_hotel" placeholder="Hotel" value="${esc(reserva.hotel_name || "")}" required>
+        <input type="text" id="edit_web_excursion" placeholder="Excursión" value="${esc(reserva.tour_name || reserva.tour_slug || "")}" required>
+        <input type="text" id="edit_web_pickup" placeholder="Pickup" value="${esc(reserva.pickup_time || "")}">
 
-        <input type="date" id="edit_web_fecha" value="${reserva.selected_date || ""}" required>
-        <input type="text" id="edit_web_hora" placeholder="Hora" value="${reserva.selected_time || ""}" required>
+        <input type="date" id="edit_web_fecha" value="${esc(reserva.selected_date || "")}" required>
+        <input type="text" id="edit_web_hora" placeholder="Hora" value="${esc(reserva.selected_time || "")}" required>
 
-        <input type="number" id="edit_web_adultos" placeholder="Adultos" min="1" value="${reserva.adults || 1}" required>
-        <input type="number" id="edit_web_ninos" placeholder="Niños" min="0" value="${reserva.children || 0}" required>
+        <input type="number" id="edit_web_adultos" placeholder="Adultos" min="1" value="${esc(reserva.adults || 1)}" required>
+        <input type="number" id="edit_web_ninos" placeholder="Niños" min="0" value="${esc(reserva.children || 0)}" required>
 
-        <input type="number" id="edit_web_total" placeholder="Total" value="${reserva.total || 0}" required>
+        <input type="number" id="edit_web_total" placeholder="Total" value="${esc(reserva.total || 0)}" required>
 
         <select id="edit_web_status">
           <option value="pending_cash" ${(reserva.status || "") === "pending_cash" ? "selected" : ""}>Pending Cash</option>
@@ -1979,37 +1978,6 @@ async function eliminarReserva(id) {
   } catch (err) {
     console.error("Error eliminando reserva:", err);
     alert("No se pudo eliminar la reserva ⚠️");
-  }
-}
-
-async function abrirWhatsAppReservaWeb(id) {
-  try {
-    const r = await fetchWebReservationById(id);
-
-    const message =
-      `Hola ${r.client_name || ""}, te escribimos de Punta Cana Going.\n\n` +
-      `Tu reserva fue recibida correctamente:\n` +
-      `Tour: ${r.tour_name || r.tour_slug || "-"}\n` +
-      `Fecha: ${r.selected_date || "-"}\n` +
-      `Hora: ${r.selected_time || "-"}\n` +
-      `Hotel: ${r.hotel_name || "-"}\n` +
-      `Adultos: ${r.adults || 0}\n` +
-      `Niños: ${r.children || 0}\n` +
-      `Total: $${r.total || 0} USD`;
-
-    const phone = (r.phone || "").replace(/[^\d]/g, "");
-
-    if (!phone) {
-      alert("Esta reserva no tiene teléfono ⚠️");
-      return;
-    }
-
-    const whatsappUrl = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
-    window.open(whatsappUrl, "_blank");
-
-  } catch (err) {
-    console.error("Error abriendo WhatsApp:", err);
-    alert("No se pudo abrir WhatsApp ⚠️");
   }
 }
 
@@ -2706,31 +2674,12 @@ async function eliminarUsuario(id) {
   }
 }
 
-async function loadReservationsFromSupabase() {
-  if (!supabaseClient) {
-    console.error("Supabase client not available");
-    return [];
-  }
-
-  const { data, error } = await supabaseClient
-    .from("reservations")
-    .select("*")
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    console.error("Error loading reservations:", error);
-    return [];
-  }
-
-  return data || [];
-}
-
 // =======================
 // 📦 SERVICE WORKER
 // =======================
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./service-worker.js")
+    navigator.serviceWorker.register("./worker.js")
       .then(() => console.log("Service Worker registrado ✅"))
       .catch(error => console.log("Error registrando Service Worker ❌", error));
   });
@@ -3712,9 +3661,11 @@ async function guardarReservaCatalogo(e) {
   };
 
   try {
-    const { error } = await supabaseClient
+    const { data: creada, error } = await supabaseClient
       .from("reservas")
-      .insert([reserva]);
+      .insert([reserva])
+      .select("id")
+      .single();
 
     if (error) throw error;
 
@@ -3722,7 +3673,14 @@ async function guardarReservaCatalogo(e) {
     // este mismo hotel + excursión + turno, hasta que alguien lo cambie manualmente.
     await recordarPickupCatalogo(reserva.hotel, reserva.excursion, getTurnoActualCatalogo(), pickupFinal);
 
-    alert("Reserva guardada en la nube ✅");
+    let aviso = "Reserva guardada en la nube ✅";
+    if (reserva.email && creada?.id) {
+      const enviado = await notificarCliente("nueva", "panel", creada.id);
+      aviso += enviado
+        ? `\n\nVoucher enviado a ${reserva.email} ✉️`
+        : "\n\n⚠️ No se pudo enviar el voucher por correo. Puedes reenviarlo desde el botón ✉️ Email.";
+    }
+    alert(aviso);
     mostrarReservas();
   } catch (err) {
     console.error("Error guardando reserva desde catálogo:", err);

@@ -165,6 +165,15 @@ async function cargarReserva(fuente: string, id: number): Promise<{ v: Voucher; 
 
   const { data: r, error } = await admin.from("reservas").select("*").eq("id", id).single();
   if (error || !r) throw new Error("Reservation not found");
+
+  // El panel guarda el slug (o a veces el nombre); al cliente se le muestra el nombre.
+  let nombreExcursion = r.excursion;
+  const { data: productos } = await admin.from("productos").select("id, slug, nombre");
+  const prod = (productos || []).find((p: any) =>
+    (r.producto_id && p.id === r.producto_id) || p.slug === r.excursion || p.nombre === r.excursion
+  );
+  if (prod?.nombre) nombreExcursion = prod.nombre;
+
   return {
     row: r,
     v: {
@@ -173,14 +182,15 @@ async function cargarReserva(fuente: string, id: number): Promise<{ v: Voucher; 
       cliente: r.cliente,
       email: r.email,
       telefono: r.telefono,
-      excursion: r.excursion,
+      excursion: nombreExcursion,
       fecha: r.fecha,
       hora: r.hora || "",
       hotel: r.hotel,
       pickup: r.pickup,
       adultos: r.adultos || 0,
       ninos: r.ninos || 0,
-      total: Number(r.precio || 0) - Number(r.descuento || 0),
+      // "precio" ya es el total final (el panel le resta el descuento al calcularlo)
+      total: Number(r.precio || 0),
       pago: etiquetaPago(r.estado || "", r.metodo_pago || ""),
     },
   };
