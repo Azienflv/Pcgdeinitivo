@@ -2,6 +2,13 @@ function getContent() {
   return document.getElementById("content");
 }
 
+// Escapa texto antes de meterlo en innerHTML (datos que vienen de clientes)
+function esc(str) {
+  return String(str ?? "").replace(/[&<>"']/g, (m) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[m]));
+}
+
 function safeId(text) {
   return String(text || "").replace(/\s+/g, "_").replace(/[^\w]/g, "");
 }
@@ -371,13 +378,27 @@ window.onload = async function () {
 // 🧰 HELPERS DATA
 // =======================
 async function fetchProductos() {
-  const { data, error } = await supabaseClient
-    .from("productos")
-    .select("*")
-    .order("nombre", { ascending: true });
+  // Los costos netos viven en "productos_costos" (privada, solo staff),
+  // no en "productos" (pública para la web). Se combinan aquí para que
+  // el resto del panel siga usando p.costo_neto_adulto / p.costo_neto_nino.
+  const [{ data, error }, { data: costos, error: errCostos }] = await Promise.all([
+    supabaseClient.from("productos").select("*").order("nombre", { ascending: true }),
+    supabaseClient.from("productos_costos").select("producto_id, costo_neto_adulto, costo_neto_nino")
+  ]);
 
   if (error) throw error;
-  return data || [];
+  if (errCostos) console.error("Error cargando costos netos:", errCostos);
+
+  const costosPorId = new Map((costos || []).map(c => [c.producto_id, c]));
+
+  return (data || []).map(p => {
+    const c = costosPorId.get(p.id);
+    return {
+      ...p,
+      costo_neto_adulto: c ? c.costo_neto_adulto : null,
+      costo_neto_nino: c ? c.costo_neto_nino : null
+    };
+  });
 }
 
 async function fetchProveedores() {
@@ -939,13 +960,22 @@ try {
       en_promocion,
       precio_promo_adulto,
       precio_promo_nino,
-      proveedor_id,
-      costo_neto_adulto,
-      costo_neto_nino
+      proveedor_id
     })
     .eq("id", id);
 
   if (error) throw error;
+
+  const { error: errorCostos } = await supabaseClient
+    .from("productos_costos")
+    .upsert({
+      producto_id: id,
+      costo_neto_adulto,
+      costo_neto_nino,
+      updated_at: new Date().toISOString()
+    });
+
+  if (errorCostos) throw errorCostos;
 
   alert("Excursión actualizada ✅");
   editarProductos();
@@ -2788,26 +2818,26 @@ async function menuReviews() {
         html += `
           <div style="border:1px solid #334155; padding:14px; border-radius:10px; margin-bottom:12px; background:#111827;">
             <div style="margin-bottom:8px;">
-              <strong>${review.client_name || "Traveler"}</strong>
-              <span style="color:#94a3b8;"> — ${review.tour_slug || "-"}</span>
+              <strong>${esc(review.client_name || "Traveler")}</strong>
+              <span style="color:#94a3b8;"> — ${esc(review.tour_slug || "-")}</span>
             </div>
 
             <div style="margin-bottom:8px; color:#facc15;">
-              ${"⭐".repeat(review.rating || 0)}
+              ${"⭐".repeat(Math.max(0, Math.min(5, Number(review.rating) || 0)))}
             </div>
 
             <div style="margin-bottom:8px; color:#e5e7eb;">
-              ${review.comment || ""}
+              ${esc(review.comment)}
             </div>
 
             <div style="margin-bottom:12px; color:#94a3b8; font-size:13px;">
-              ${review.client_email || "-"}<br>
-              ${review.created_at || ""}
+              ${esc(review.client_email || "-")}<br>
+              ${esc(review.created_at)}
             </div>
 
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <button type="button" onclick="aprobarReview(${review.id})">✅ Approve</button>
-              <button type="button" onclick="eliminarReview(${review.id})">❌ Delete</button>
+              <button type="button" onclick="aprobarReview(${Number(review.id)})">✅ Approve</button>
+              <button type="button" onclick="eliminarReview(${Number(review.id)})">❌ Delete</button>
             </div>
           </div>
         `;
@@ -2823,25 +2853,25 @@ async function menuReviews() {
         html += `
           <div style="border:1px solid #334155; padding:14px; border-radius:10px; margin-bottom:12px; background:#0f172a;">
             <div style="margin-bottom:8px;">
-              <strong>${review.client_name || "Traveler"}</strong>
-              <span style="color:#94a3b8;"> — ${review.tour_slug || "-"}</span>
+              <strong>${esc(review.client_name || "Traveler")}</strong>
+              <span style="color:#94a3b8;"> — ${esc(review.tour_slug || "-")}</span>
             </div>
 
             <div style="margin-bottom:8px; color:#facc15;">
-              ${"⭐".repeat(review.rating || 0)}
+              ${"⭐".repeat(Math.max(0, Math.min(5, Number(review.rating) || 0)))}
             </div>
 
             <div style="margin-bottom:8px; color:#e5e7eb;">
-              ${review.comment || ""}
+              ${esc(review.comment)}
             </div>
 
             <div style="margin-bottom:12px; color:#94a3b8; font-size:13px;">
-              ${review.client_email || "-"}<br>
-              ${review.created_at || ""}
+              ${esc(review.client_email || "-")}<br>
+              ${esc(review.created_at)}
             </div>
 
             <div style="display:flex; gap:10px; flex-wrap:wrap;">
-              <button type="button" onclick="eliminarReview(${review.id})">🗑️ Delete</button>
+              <button type="button" onclick="eliminarReview(${Number(review.id)})">🗑️ Delete</button>
             </div>
           </div>
         `;
