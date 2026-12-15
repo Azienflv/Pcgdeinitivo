@@ -464,6 +464,16 @@ async function fetchWebReservationById(id) {
   return data;
 }
 
+// Número de ticket que ve el cliente (igual que en el correo): PCG-P12 panel, PCG-W17 web.
+function codigoTicket(tipo, id) {
+  return `PCG-${tipo === "web" ? "W" : "P"}${id}`;
+}
+
+// "pcg-p12", "P12", "p 12" -> "P12"; "12" -> "12"
+function normalizarBusquedaTicket(texto) {
+  return String(texto || "").toUpperCase().replace(/PCG/g, "").replace(/[^A-Z0-9]/g, "");
+}
+
 function normalizeVoucherData(reserva, tipo = "panel") {
   if (tipo === "panel") {
     return {
@@ -471,6 +481,7 @@ function normalizeVoucherData(reserva, tipo = "panel") {
       telefono: reserva.telefono || "-",
       email: reserva.email || "-",
       hotel: reserva.hotel || "-",
+      habitacion: reserva.habitacion || "",
       excursion: reserva.excursion || "-",
       pickup: reserva.pickup || "-",
       fecha: reserva.fecha || "-",
@@ -828,43 +839,16 @@ async function editarProductos() {
               Activa en la web
             </label>
 
-           <div style="
-  display:flex;
-  gap:10px;
-  flex-wrap:wrap;
-  margin-top:10px;
-  margin-bottom:10px;
-">
-  ${
-    Array.isArray(p.imagenes_urls)
-      ? p.imagenes_urls.map(img => `
-        <div style="position:relative;">
-          <img
-            src="${img}"
-            style="
-              width:120px;
-              height:90px;
-              object-fit:cover;
-              border-radius:10px;
-              border:1px solid #334155;
-            "
-          >
-        </div>
-      `).join("")
-      : ""
-  }
-</div>
+            <label style="font-size:13px; color:#94a3b8;">Galería (la primera foto es la portada en la web)</label>
+            <div id="galeria-${p.id}" style="display:flex; gap:10px; flex-wrap:wrap; margin:6px 0 10px;">
+              ${galeriaProductoHTML(p)}
+            </div>
 
-<input 
-  type="file" 
-  id="imagen-${p.id}" 
-  accept="image/*"
-  style="margin-top:10px;"
->
+            <input type="file" id="imagen-${p.id}" accept="image/*" multiple style="margin-top:4px;">
 
 <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:12px;">
   <button type="button" onclick="subirImagenProducto(${p.id})">
-    📸 Subir Imagen
+    📸 Subir imágenes
   </button>
 
   <button type="button" onclick="actualizarProducto(${p.id})">
@@ -1466,7 +1450,7 @@ async function guardarReserva(e) {
 
     if (error) throw error;
 
-    let aviso = "Reserva guardada en la nube ✅";
+    let aviso = `Reserva guardada ✅\n\nTicket: ${codigoTicket("panel", creada.id)}`;
 
     if (reserva.email && creada?.id) {
       const enviado = await notificarCliente("nueva", "panel", creada.id);
@@ -1510,6 +1494,7 @@ async function mostrarReservas() {
       <h2>Reservas</h2>
 
       <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:20px;">
+        <input type="search" id="filterTicket" placeholder="🔍 Nº de ticket (ej: PCG-P12)" autocomplete="off" style="max-width:260px;">
         <select id="filterFuente">
           <option value="">Todas las fuentes</option>
           <option value="panel">Panel</option>
@@ -1530,6 +1515,7 @@ async function mostrarReservas() {
       <div id="reservasTablaWrap"></div>
     `;
 
+    const filterTicket = document.getElementById("filterTicket");
     const filterFuente = document.getElementById("filterFuente");
     const filterEstado = document.getElementById("filterEstado");
     const tablaWrap = document.getElementById("reservasTablaWrap");
@@ -1543,6 +1529,7 @@ async function mostrarReservas() {
       let tabla = `
         <table class="reservations-table">
           <tr>
+            <th>Ticket</th>
             <th>Cliente</th>
             <th>Teléfono</th>
             <th>Hotel</th>
@@ -1576,6 +1563,7 @@ async function mostrarReservas() {
 
         tabla += `
           <tr>
+            <td><strong>${esc(r.ticket)}</strong></td>
             <td>${esc(r.cliente)}</td>
             <td>${esc(r.telefono)}</td>
             <td>${esc(r.hotel)}</td>
@@ -1601,6 +1589,15 @@ async function mostrarReservas() {
 
       let filtradas = [...reservasNormalizadas];
 
+      // Ticket: "PCG-P12" / "P12" busca exacto; solo números ("12") busca ese id en panel y web.
+      const buscado = normalizarBusquedaTicket(filterTicket.value);
+      if (buscado) {
+        filtradas = filtradas.filter(r => {
+          const t = normalizarBusquedaTicket(r.ticket); // "P12" / "W17"
+          return /^[PW]/.test(buscado) ? t === buscado : t.slice(1) === buscado;
+        });
+      }
+
       if (fuente) {
         filtradas = filtradas.filter(r => (r.fuente || "").toLowerCase() === fuente.toLowerCase());
       }
@@ -1612,6 +1609,7 @@ async function mostrarReservas() {
       renderTabla(filtradas);
     }
 
+    filterTicket.addEventListener("input", applyFilters);
     filterFuente.addEventListener("change", applyFilters);
     filterEstado.addEventListener("change", applyFilters);
 
@@ -1660,6 +1658,8 @@ async function editarReserva(id) {
           <option value="">Seleccionar hotel</option>
           ${opcionesHoteles}
         </select>
+
+        <input type="text" id="edit_habitacion" placeholder="Habitación (ej: 1204)" value="${esc(reserva.habitacion || "")}">
 
         <select id="edit_excursion" required>
           <option value="">Seleccionar excursión</option>
@@ -1718,6 +1718,7 @@ function normalizePanelReservation(r) {
   return {
     id: r.id,
     tipo: "panel",
+    ticket: codigoTicket("panel", r.id),
     cliente: r.cliente || "-",
     telefono: r.telefono || "-",
     email: r.email || "-",
@@ -1738,6 +1739,7 @@ function normalizeWebReservation(r) {
   return {
     id: r.id,
     tipo: "web",
+    ticket: codigoTicket("web", r.id),
     cliente: r.client_name || "-",
     telefono: r.phone || "-",
     email: r.email || "-",
@@ -1831,6 +1833,7 @@ async function guardarEdicionReserva(id) {
       telefono: document.getElementById("edit_telefono").value.trim(),
       email: document.getElementById("edit_email").value.trim(),
       hotel: document.getElementById("edit_hotel").value,
+      habitacion: document.getElementById("edit_habitacion").value.trim() || null,
       excursion: document.getElementById("edit_excursion").value,
       adultos: parseInt(document.getElementById("edit_adultos").value) || 1,
       ninos: parseInt(document.getElementById("edit_ninos").value) || 0,
@@ -2163,6 +2166,12 @@ async function verVoucher(id) {
   try {
     const r = await fetchReservaById(id);
 
+    // El panel guarda el slug; al cliente se le enseña el nombre de la excursión.
+    const productos = await fetchProductos().catch(() => []);
+    const prod = productos.find(p =>
+      (r.producto_id && p.id === r.producto_id) || p.slug === r.excursion || p.nombre === r.excursion);
+    const nombreExcursion = prod?.nombre || r.excursion;
+
     getContent().innerHTML = `
       <div class="voucher-container premium-voucher">
 
@@ -2183,20 +2192,22 @@ async function verVoucher(id) {
         <div class="voucher-card">
           <h3>Client Information</h3>
           <div class="voucher-grid">
-            <div><span>Client</span><strong>${r.cliente}</strong></div>
-            <div><span>Hotel</span><strong>${r.hotel}</strong></div>
-            <div><span>Date</span><strong>${r.fecha}</strong></div>
-            <div><span>Pick Up</span><strong>${r.pickup || "-"}</strong></div>
+            <div><span>Ticket</span><strong>${esc(codigoTicket("panel", r.id))}</strong></div>
+            <div><span>Client</span><strong>${esc(r.cliente)}</strong></div>
+            <div><span>Hotel</span><strong>${esc(r.hotel)}</strong></div>
+            <div><span>Room</span><strong>${esc(r.habitacion || "-")}</strong></div>
+            <div><span>Date</span><strong>${esc(r.fecha)}</strong></div>
+            <div><span>Pick Up</span><strong>${esc(r.pickup || "-")}</strong></div>
           </div>
         </div>
 
         <div class="voucher-card voucher-highlight">
           <h3>Tour Details</h3>
           <div class="voucher-grid">
-            <div><span>Excursion</span><strong>${r.excursion}</strong></div>
-            <div><span>Adults</span><strong>${r.adultos}</strong></div>
-            <div><span>Children</span><strong>${r.ninos}</strong></div>
-            <div><span>Total</span><strong class="voucher-total">$${r.precio}</strong></div>
+            <div><span>Excursion</span><strong>${esc(nombreExcursion)}</strong></div>
+            <div><span>Adults</span><strong>${esc(r.adultos)}</strong></div>
+            <div><span>Children</span><strong>${esc(r.ninos)}</strong></div>
+            <div><span>Total</span><strong class="voucher-total">$${esc(r.precio)}</strong></div>
           </div>
         </div>
 
@@ -2269,20 +2280,21 @@ async function verVoucherWeb(id) {
         <div class="voucher-card">
           <h3>Client Information</h3>
           <div class="voucher-grid">
-            <div><span>Client</span><strong>${r.cliente}</strong></div>
-            <div><span>Hotel</span><strong>${r.hotel}</strong></div>
-            <div><span>Date</span><strong>${r.fecha}</strong></div>
-            <div><span>Pick Up</span><strong>${r.pickup || "-"}</strong></div>
+            <div><span>Ticket</span><strong>${esc(codigoTicket("web", reservaWeb.id))}</strong></div>
+            <div><span>Client</span><strong>${esc(r.cliente)}</strong></div>
+            <div><span>Hotel</span><strong>${esc(r.hotel)}</strong></div>
+            <div><span>Date</span><strong>${esc(r.fecha)}</strong></div>
+            <div><span>Pick Up</span><strong>${esc(r.pickup || "-")}</strong></div>
           </div>
         </div>
 
         <div class="voucher-card voucher-highlight">
           <h3>Tour Details</h3>
           <div class="voucher-grid">
-            <div><span>Excursion</span><strong>${r.excursion}</strong></div>
-            <div><span>Adults</span><strong>${r.adultos}</strong></div>
-            <div><span>Children</span><strong>${r.ninos}</strong></div>
-            <div><span>Total</span><strong class="voucher-total">$${r.precio}</strong></div>
+            <div><span>Excursion</span><strong>${esc(r.excursion)}</strong></div>
+            <div><span>Adults</span><strong>${esc(r.adultos)}</strong></div>
+            <div><span>Children</span><strong>${esc(r.ninos)}</strong></div>
+            <div><span>Total</span><strong class="voucher-total">$${esc(r.precio)}</strong></div>
           </div>
         </div>
 
@@ -2842,72 +2854,152 @@ async function eliminarReview(id) {
 // SubirImagen 
 // =======================
 
-async function subirImagenProducto(productoId) {
-  try {
-    const input = document.getElementById(`imagen-${productoId}`);
-    const file = input.files[0];
+const WEB_BASE_URL = "https://www.puntacanagoing.com/";
 
-    if (!file) {
-      alert("Selecciona una imagen");
-      return;
+// Las fotos antiguas guardan rutas locales de la web ("assets/..."); en el panel
+// hay que apuntarlas al dominio de la web para poder verlas.
+function urlImagenProducto(img) {
+  const s = String(img || "").trim();
+  if (!s) return "";
+  if (/^https?:\/\//i.test(s)) return s;
+  return WEB_BASE_URL + s.replace(/^\.?\//, "");
+}
+
+function galeriaProductoHTML(p) {
+  const imgs = Array.isArray(p.imagenes_urls) ? p.imagenes_urls : [];
+  if (!imgs.length) {
+    return `<span style="font-size:13px; color:#f59e0b;">Sin fotos: la página del tour se verá sin galería.</span>`;
+  }
+  return imgs.map((img, i) => `
+    <div style="position:relative; width:120px;">
+      <img src="${esc(urlImagenProducto(img))}" alt=""
+        onerror="this.style.opacity=0.25; this.nextElementSibling.style.display='block';"
+        style="width:120px; height:90px; object-fit:cover; border-radius:10px; border:1px solid ${i === 0 ? "#0ea5e9" : "#334155"};">
+      <span style="display:none; position:absolute; top:30px; left:0; right:0; text-align:center; font-size:12px; font-weight:700; color:#f87171;">ROTA</span>
+      ${i === 0 ? `<span style="position:absolute; top:4px; left:4px; background:#0ea5e9; color:#fff; font-size:10px; padding:1px 6px; border-radius:6px;">Portada</span>` : ""}
+      <div style="display:flex; gap:4px; margin-top:4px;">
+        ${i > 0 ? `<button type="button" title="Usar como portada" style="flex:1; padding:2px; font-size:12px;" onclick="portadaImagenProducto(${p.id}, ${i})">⭐</button>` : ""}
+        <button type="button" title="Quitar de la galería" style="flex:1; padding:2px; font-size:12px;" onclick="quitarImagenProducto(${p.id}, ${i})">🗑</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+async function leerGaleriaProducto(productoId) {
+  const { data, error } = await supabaseClient
+    .from("productos")
+    .select("imagenes_urls")
+    .eq("id", productoId)
+    .single();
+  if (error) throw error;
+  return Array.isArray(data.imagenes_urls) ? data.imagenes_urls : [];
+}
+
+async function guardarGaleriaProducto(productoId, galeria) {
+  const { error } = await supabaseClient
+    .from("productos")
+    .update({ imagenes_urls: galeria, imagen_url: galeria[0] || null })
+    .eq("id", productoId);
+  if (error) throw error;
+}
+
+// Ruta interna del archivo dentro del bucket, si la imagen vive en nuestro Storage.
+function rutaStorageProducto(url) {
+  const marca = "/storage/v1/object/public/product-images/";
+  const i = String(url || "").indexOf(marca);
+  return i >= 0 ? decodeURIComponent(String(url).slice(i + marca.length)) : null;
+}
+
+async function subirImagenProducto(productoId) {
+  const input = document.getElementById(`imagen-${productoId}`);
+  const files = Array.from(input?.files || []);
+
+  if (!files.length) {
+    alert("Selecciona una o varias imágenes");
+    return;
+  }
+
+  const subidas = [];
+  const fallidas = [];
+
+  for (const file of files) {
+    try {
+      if (!file.type.startsWith("image/")) throw new Error("no es una imagen");
+      if (file.size > 8 * 1024 * 1024) throw new Error("pesa más de 8 MB");
+
+      const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+      const fileName = `producto-${productoId}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+
+      const { error: uploadError } = await supabaseClient.storage
+        .from("product-images")
+        .upload(fileName, file, { contentType: file.type, cacheControl: "31536000" });
+      if (uploadError) throw uploadError;
+
+      const { data } = supabaseClient.storage.from("product-images").getPublicUrl(fileName);
+      subidas.push(data.publicUrl);
+    } catch (err) {
+      console.error("Error subiendo imagen:", file.name, err);
+      fallidas.push(`${file.name}: ${err.message || err}`);
+    }
+  }
+
+  try {
+    if (subidas.length) {
+      const galeria = await leerGaleriaProducto(productoId);
+      await guardarGaleriaProducto(productoId, [...galeria, ...subidas]);
+    }
+  } catch (err) {
+    console.error("Error guardando galería:", err);
+    alert("Las fotos se subieron pero no se pudo guardar la galería ⚠️\n\n" + (err.message || err));
+    return;
+  }
+
+  alert(
+    (subidas.length ? `${subidas.length} foto(s) agregada(s) a la galería ✅` : "No se subió ninguna foto ⚠️") +
+    (fallidas.length ? "\n\nFallaron:\n" + fallidas.join("\n") : "")
+  );
+  editarProductos();
+}
+
+async function quitarImagenProducto(productoId, index) {
+  if (!confirm("¿Quitar esta foto de la galería?")) return;
+  try {
+    const galeria = await leerGaleriaProducto(productoId);
+    const url = galeria[index];
+    if (url === undefined) return;
+
+    await guardarGaleriaProducto(productoId, galeria.filter((_, i) => i !== index));
+
+    // Si la foto estaba en nuestro Storage y ningún otro producto la usa, se borra el archivo.
+    const ruta = rutaStorageProducto(url);
+    if (ruta) {
+      const { data: usos } = await supabaseClient
+        .from("productos")
+        .select("id")
+        .contains("imagenes_urls", [url]);
+      if (!usos || usos.length === 0) {
+        const { error } = await supabaseClient.storage.from("product-images").remove([ruta]);
+        if (error) console.warn("No se pudo borrar el archivo:", error);
+      }
     }
 
-    const fileExt = file.name.split(".").pop();
-    const fileName = `producto-${productoId}-${Date.now()}.${fileExt}`;
-
-    // subir imagen
-    const { error: uploadError } = await supabaseClient.storage
-      .from("product-images")
-      .upload(fileName, file);
-
-    if (uploadError) throw uploadError;
-
-    // obtener url pública
-    const { data } = supabaseClient.storage
-      .from("product-images")
-      .getPublicUrl(fileName);
-
-    const imageUrl = data.publicUrl;
-
-    // buscar producto actual
-    const { data: productoActual, error: fetchError } =
-      await supabaseClient
-        .from("productos")
-        .select("imagenes_urls")
-        .eq("id", productoId)
-        .single();
-
-    if (fetchError) throw fetchError;
-
-    const galeriaActual =
-      Array.isArray(productoActual.imagenes_urls)
-        ? productoActual.imagenes_urls
-        : [];
-
-    // agregar nueva imagen
-    const nuevaGaleria = [...galeriaActual, imageUrl];
-
-    // actualizar producto
-    const { error: updateError } = await supabaseClient
-      .from("productos")
-      .update({
-        imagen_url: imageUrl,
-        imagenes_urls: nuevaGaleria
-      })
-      .eq("id", productoId);
-
-    if (updateError) throw updateError;
-
-    alert("Imagen agregada a la galería ✅");
-
     editarProductos();
-
   } catch (err) {
-    console.error("Error subiendo imagen:", err);
-    alert(
-      "No se pudo subir la imagen ⚠️\n\n" +
-      "Error: " + (err.message || JSON.stringify(err))
-    );
+    console.error("Error quitando imagen:", err);
+    alert("No se pudo quitar la foto ⚠️\n\n" + (err.message || err));
+  }
+}
+
+async function portadaImagenProducto(productoId, index) {
+  try {
+    const galeria = await leerGaleriaProducto(productoId);
+    if (galeria[index] === undefined) return;
+    const nueva = [galeria[index], ...galeria.filter((_, i) => i !== index)];
+    await guardarGaleriaProducto(productoId, nueva);
+    editarProductos();
+  } catch (err) {
+    console.error("Error cambiando portada:", err);
+    alert("No se pudo cambiar la portada ⚠️\n\n" + (err.message || err));
   }
 }
 
@@ -3673,7 +3765,7 @@ async function guardarReservaCatalogo(e) {
     // este mismo hotel + excursión + turno, hasta que alguien lo cambie manualmente.
     await recordarPickupCatalogo(reserva.hotel, reserva.excursion, getTurnoActualCatalogo(), pickupFinal);
 
-    let aviso = "Reserva guardada en la nube ✅";
+    let aviso = `Reserva guardada ✅\n\nTicket: ${codigoTicket("panel", creada.id)}`;
     if (reserva.email && creada?.id) {
       const enviado = await notificarCliente("nueva", "panel", creada.id);
       aviso += enviado

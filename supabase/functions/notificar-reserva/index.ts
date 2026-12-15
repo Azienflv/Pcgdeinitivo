@@ -114,6 +114,7 @@ type Voucher = {
   fecha: string;
   hora: string;
   hotel: string;
+  habitacion: string;
   pickup: string;
   adultos: number;
   ninos: number;
@@ -154,6 +155,7 @@ async function cargarReserva(fuente: string, id: number): Promise<{ v: Voucher; 
         fecha: r.selected_date,
         hora: r.selected_time,
         hotel: r.hotel_name,
+        habitacion: r.room_number || r.habitacion || "",
         pickup: r.pickup_time,
         adultos: r.adults || 0,
         ninos: r.children || 0,
@@ -186,6 +188,7 @@ async function cargarReserva(fuente: string, id: number): Promise<{ v: Voucher; 
       fecha: r.fecha,
       hora: r.hora || "",
       hotel: r.hotel,
+      habitacion: r.habitacion || "",
       pickup: r.pickup,
       adultos: r.adultos || 0,
       ninos: r.ninos || 0,
@@ -244,17 +247,18 @@ function buildEmail(tipo: string, v: Voucher): { subject: string; html: string }
   const detalles = tipo === "cancelada"
     ? `
       <table role="presentation" width="100%" style="border-collapse:collapse;margin:8px 0 4px;">
-        ${fila("Booking number", esc(v.codigo), true)}
+        ${fila("Ticket number", esc(v.codigo), true)}
         ${fila("Tour", esc(v.excursion), true)}
         ${fila("Date", esc(formatFecha(v.fecha)))}
       </table>`
     : `
       <table role="presentation" width="100%" style="border-collapse:collapse;margin:8px 0 4px;">
-        ${fila("Booking number", esc(v.codigo), true)}
+        ${fila("Ticket number", esc(v.codigo), true)}
         ${fila("Tour", esc(v.excursion), true)}
         ${fila("Date", esc(formatFecha(v.fecha)))}
         ${v.hora ? fila("Start time", esc(v.hora)) : ""}
         ${fila("Pickup hotel", esc(v.hotel || "-"))}
+        ${v.habitacion ? fila("Room", esc(v.habitacion)) : ""}
         ${fila("Pickup time", esc(v.pickup || "We will confirm it by WhatsApp"))}
         ${fila("Guests", esc(personas))}
         ${fila("Total", `$${esc(v.total.toFixed(2))} USD`, true)}
