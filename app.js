@@ -206,10 +206,7 @@ async function login() {
     document.getElementById("loginScreen").style.display = "none";
     document.getElementById("app").style.display = "flex";
 
-    getContent().innerHTML = `
-      <h1>Dashboard</h1>
-      <p>Bienvenido, ${perfil.nombre}</p>
-    `;
+    mostrarReservas();
   } catch (err) {
     console.error("Error en login:", err);
     if (loginError) loginError.style.display = "block";
@@ -384,10 +381,7 @@ window.onload = async function () {
     document.getElementById("loginScreen").style.display = "none";
     document.getElementById("app").style.display = "flex";
 
-    getContent().innerHTML = `
-      <h1>Dashboard</h1>
-      <p>Bienvenido, ${perfil.nombre}</p>
-    `;
+    mostrarReservas();
   } else {
     document.getElementById("loginScreen").style.display = "flex";
     document.getElementById("app").style.display = "none";
@@ -1346,14 +1340,17 @@ async function loadForm() {
           ${opcionesExc}
         </select>
 
-        <input type="number" id="adultos" placeholder="Adultos" min="1" value="1" required>
-        <input type="number" id="ninos" placeholder="Niños" min="0" value="0">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <label>Adultos <input type="number" id="adultos" placeholder="Adultos" min="1" value="1" required></label>
+          <label>Niños <input type="number" id="ninos" placeholder="Niños" min="0" value="0"></label>
+        </div>
 
         <label>Pick Up Time</label>
         <select id="pickup" required>
           <option value="">Seleccionar pickup</option>
         </select>
 
+        <label>Fecha de la excursión</label>
         <input type="date" id="fecha" required>
 
         <label>Descuento ($)</label>
@@ -1745,8 +1742,10 @@ async function editarReserva(id) {
           ${opcionesExc}
         </select>
 
-        <input type="number" id="edit_adultos" placeholder="Adultos" min="1" value="${esc(reserva.adultos || 1)}" required>
-        <input type="number" id="edit_ninos" placeholder="Niños" min="0" value="${esc(reserva.ninos || 0)}">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <label>Adultos <input type="number" id="edit_adultos" placeholder="Adultos" min="1" value="${esc(reserva.adultos || 1)}" required></label>
+          <label>Niños <input type="number" id="edit_ninos" placeholder="Niños" min="0" value="${esc(reserva.ninos || 0)}"></label>
+        </div>
 
         <label>Pick Up Time</label>
         <select id="edit_pickup" required>
@@ -1961,8 +1960,10 @@ async function editarReservaWeb(id) {
         <input type="date" id="edit_web_fecha" value="${esc(reserva.selected_date || "")}" required>
         <input type="text" id="edit_web_hora" placeholder="Hora" value="${esc(reserva.selected_time || "")}" required>
 
-        <input type="number" id="edit_web_adultos" placeholder="Adultos" min="1" value="${esc(reserva.adults || 1)}" required>
-        <input type="number" id="edit_web_ninos" placeholder="Niños" min="0" value="${esc(reserva.children || 0)}" required>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <label>Adultos <input type="number" id="edit_web_adultos" placeholder="Adultos" min="1" value="${esc(reserva.adults || 1)}" required></label>
+          <label>Niños <input type="number" id="edit_web_ninos" placeholder="Niños" min="0" value="${esc(reserva.children || 0)}" required></label>
+        </div>
 
         <input type="number" id="edit_web_total" placeholder="Total" value="${esc(reserva.total || 0)}" required>
 

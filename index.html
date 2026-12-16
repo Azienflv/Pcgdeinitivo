@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <title>Punta Cana Going Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 
   <link rel="manifest" href="manifest.json">
@@ -19,7 +21,7 @@
 
   <!-- LOGIN -->
   <div id="loginScreen" class="login-screen">
-    <div class="login-box">
+    <form class="login-box" onsubmit="event.preventDefault(); login();">
       <img src="assets/logo.png" alt="Punta Cana Going Tours" class="login-logo">
 
       <h2>Acceso Punta Cana Going</h2>
@@ -48,12 +50,12 @@
   inputmode="text"
 >
 
-      <button type="button" onclick="login()">Entrar</button>
+      <button type="submit">Entrar</button>
 
       <p id="loginError" style="display:none; color:red; margin-top:10px;">
         Datos incorrectos
       </p>
-    </div>
+    </form>
   </div>
 
   <!-- APP -->
