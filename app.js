@@ -1497,6 +1497,9 @@ async function mostrarReservas() {
         <input type="search" id="filterTicket" placeholder="🔍 Nº de ticket (ej: PCG-P12)" autocomplete="off" style="max-width:260px;">
         <label style="display:flex; align-items:center; gap:6px;">Mes <input type="month" id="filterMes"></label>
         <label style="display:flex; align-items:center; gap:6px;">Día <input type="date" id="filterDia"></label>
+        <button type="button" data-dias="0">Hoy</button>
+        <button type="button" data-dias="1">Mañana</button>
+        <button type="button" data-dias="2">Pasado mañana</button>
         <select id="filterFuente">
           <option value="">Todas las fuentes</option>
           <option value="panel">Panel</option>
@@ -1621,6 +1624,14 @@ async function mostrarReservas() {
     }
 
     filterTicket.addEventListener("input", applyFilters);
+    // Atajos: fecha local (no UTC) de hoy + N días.
+    getContent().querySelectorAll("[data-dias]").forEach(btn => btn.addEventListener("click", () => {
+      const d = new Date();
+      d.setDate(d.getDate() + Number(btn.dataset.dias));
+      filterDia.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      applyFilters();
+    }));
+
     filterMes.addEventListener("change", applyFilters);
     filterDia.addEventListener("change", applyFilters);
     filterFuente.addEventListener("change", applyFilters);
