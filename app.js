@@ -1536,6 +1536,36 @@ async function mostrarReservas() {
     const filterEstado = document.getElementById("filterEstado");
     const tablaWrap = document.getElementById("reservasTablaWrap");
 
+    // Casillas Proveedor / Recogida: guardan la hora en que se marcaron (vacío = sin marcar).
+    function checkReserva(r, campo) {
+      const at = r[campo];
+      const titulo = at ? `Marcado el ${new Date(at).toLocaleString()}` : "Sin marcar";
+      return `<input type="checkbox" data-campo="${campo}" data-tipo="${r.tipo}" data-id="${r.id}" ${at ? "checked" : ""} title="${esc(titulo)}" style="width:20px;height:20px;cursor:pointer;">`;
+    }
+
+    tablaWrap.addEventListener("change", async (e) => {
+      const box = e.target.closest("input[data-campo]");
+      if (!box) return;
+      const { campo, tipo } = box.dataset;
+      const id = Number(box.dataset.id);
+      const valor = box.checked ? new Date().toISOString() : null;
+      box.disabled = true;
+      const { error } = await supabaseClient
+        .from(tipo === "panel" ? "reservas" : "reservations")
+        .update({ [campo]: valor })
+        .eq("id", id);
+      box.disabled = false;
+      if (error) {
+        console.error("Error guardando casilla:", error);
+        box.checked = !box.checked;
+        alert("No se pudo guardar ⚠️");
+        return;
+      }
+      const r = reservasNormalizadas.find(x => x.tipo === tipo && x.id === id);
+      if (r) r[campo] = valor;
+      box.title = valor ? `Marcado el ${new Date(valor).toLocaleString()}` : "Sin marcar";
+    });
+
     function renderTabla(data) {
       if (!data.length) {
         tablaWrap.innerHTML = "<p>No hay reservas con ese filtro.</p>";
@@ -1556,6 +1586,8 @@ async function mostrarReservas() {
             <th>Precio</th>
             <th>Estado</th>
             <th>Fuente</th>
+            <th title="Ya le pasé la información al proveedor">Proveedor</th>
+            <th title="Confirmé la recogida con el huésped">Recogida</th>
             <th>Acciones</th>
           </tr>
       `;
@@ -1590,6 +1622,8 @@ async function mostrarReservas() {
             <td>$${esc(r.precio)}</td>
             <td>${getEstadoBadge(r.estado)}</td>
             <td>${getFuenteBadge(r.fuente)}</td>
+            <td>${checkReserva(r, "enviado_proveedor_at")}</td>
+            <td>${checkReserva(r, "pickup_confirmado_at")}</td>
             <td>${acciones}</td>
           </tr>
         `;
@@ -1764,7 +1798,9 @@ function normalizePanelReservation(r) {
     ninos: r.ninos || 0,
     precio: r.precio || 0,
     estado: "manual",
-    fuente: "panel"
+    fuente: "panel",
+    enviado_proveedor_at: r.enviado_proveedor_at || null,
+    pickup_confirmado_at: r.pickup_confirmado_at || null
   };
 }
 
@@ -1785,7 +1821,9 @@ function normalizeWebReservation(r) {
     ninos: r.children || 0,
     precio: r.total || 0,
     estado: r.status || "pending",
-    fuente: r.source || "web"
+    fuente: r.source || "web",
+    enviado_proveedor_at: r.enviado_proveedor_at || null,
+    pickup_confirmado_at: r.pickup_confirmado_at || null
   };
 }
 
