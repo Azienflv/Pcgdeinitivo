@@ -137,6 +137,16 @@ if (typeof supabase !== "undefined" && SUPABASE_URL && SUPABASE_ANON_KEY) {
 // aquí solo se manda tipo ("nueva" | "voucher" | "editada" | "cancelada"),
 // fuente ("panel" = tabla reservas, "web" = tabla reservations) e id.
 // No detiene ni rompe el guardado si el correo falla. Devuelve true/false.
+// Tras editar: pregunta si se avisa al cliente y devuelve el texto para el mensaje final.
+async function avisarCambio(tipo, fuente, id, email) {
+  if (!email) return "\n(Sin email: no se avisó al cliente)";
+  const que = tipo === "cancelada" ? "el aviso de cancelación" : "el voucher actualizado";
+  if (!confirm(`¿Enviar ${que} a ${email}?`)) return "\n(No se envió correo)";
+  return await notificarCliente(tipo, fuente, id)
+    ? `\nCorreo enviado a ${email} ✉️`
+    : "\n⚠️ El correo NO se pudo enviar. Usa el botón ✉️ para reintentarlo.";
+}
+
 async function notificarCliente(tipo, fuente, id) {
   try {
     const { data, error } = await supabaseClient.functions.invoke("notificar-reserva", {
@@ -1598,12 +1608,14 @@ async function mostrarReservas() {
         if (r.tipo === "panel") {
           acciones = `
             <button onclick="verVoucher(${r.id})">📄</button>
+            <button onclick="enviarEmail(${r.id})" title="Reenviar voucher por correo">✉️</button>
             <button onclick="editarReserva(${r.id})">✏️</button>
             <button onclick="eliminarReserva(${r.id})">❌</button>
           `;
         } else {
           acciones = `
             <button onclick="verVoucherWeb(${r.id})">📄</button>
+            <button onclick="enviarEmailWeb(${r.id})" title="Reenviar voucher por correo">✉️</button>
             <button onclick="editarReservaWeb(${r.id})">✏️</button>
             <button onclick="abrirWhatsAppReservaWeb(${r.id})">💬</button>
           `;
@@ -1921,9 +1933,7 @@ async function guardarEdicionReserva(id) {
 
     if (error) throw error;
 
-    if (reservaActualizada.email) notificarCliente("editada", "panel", id);
-
-    alert("Reserva actualizada ✅");
+    alert("Reserva actualizada ✅" + await avisarCambio("editada", "panel", id, reservaActualizada.email));
     mostrarReservas();
 
   } catch (err) {
@@ -2008,15 +2018,8 @@ async function guardarEdicionReservaWeb(id, originalTourSlug) {
 
     if (error) throw error;
 
-    if (reservaActualizada.email) {
-      notificarCliente(
-        reservaActualizada.status === "cancelled" ? "cancelada" : "editada",
-        "web",
-        id
-      );
-    }
-
-    alert("Reserva web actualizada ✅");
+    const tipoAviso = reservaActualizada.status === "cancelled" ? "cancelada" : "editada";
+    alert("Reserva web actualizada ✅" + await avisarCambio(tipoAviso, "web", id, reservaActualizada.email));
     mostrarReservas();
 
   } catch (err) {
