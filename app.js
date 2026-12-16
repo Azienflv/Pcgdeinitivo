@@ -1495,6 +1495,8 @@ async function mostrarReservas() {
 
       <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:20px;">
         <input type="search" id="filterTicket" placeholder="🔍 Nº de ticket (ej: PCG-P12)" autocomplete="off" style="max-width:260px;">
+        <label style="display:flex; align-items:center; gap:6px;">Mes <input type="month" id="filterMes"></label>
+        <label style="display:flex; align-items:center; gap:6px;">Día <input type="date" id="filterDia"></label>
         <select id="filterFuente">
           <option value="">Todas las fuentes</option>
           <option value="panel">Panel</option>
@@ -1516,6 +1518,8 @@ async function mostrarReservas() {
     `;
 
     const filterTicket = document.getElementById("filterTicket");
+    const filterMes = document.getElementById("filterMes");
+    const filterDia = document.getElementById("filterDia");
     const filterFuente = document.getElementById("filterFuente");
     const filterEstado = document.getElementById("filterEstado");
     const tablaWrap = document.getElementById("reservasTablaWrap");
@@ -1598,6 +1602,13 @@ async function mostrarReservas() {
         });
       }
 
+      // Fechas en formato YYYY-MM-DD: el día manda sobre el mes.
+      if (filterDia.value) {
+        filtradas = filtradas.filter(r => r.fecha === filterDia.value);
+      } else if (filterMes.value) {
+        filtradas = filtradas.filter(r => String(r.fecha).startsWith(filterMes.value));
+      }
+
       if (fuente) {
         filtradas = filtradas.filter(r => (r.fuente || "").toLowerCase() === fuente.toLowerCase());
       }
@@ -1610,6 +1621,8 @@ async function mostrarReservas() {
     }
 
     filterTicket.addEventListener("input", applyFilters);
+    filterMes.addEventListener("change", applyFilters);
+    filterDia.addEventListener("change", applyFilters);
     filterFuente.addEventListener("change", applyFilters);
     filterEstado.addEventListener("change", applyFilters);
 
