@@ -280,12 +280,20 @@ document.addEventListener("DOMContentLoaded", () => {
     proveedoresLink.dataset.menu = "proveedores";
     proveedoresLink.textContent = "Proveedores";
 
+    const blogLink = document.createElement("a");
+    blogLink.href = "#";
+    blogLink.className = "menu-item";
+    blogLink.dataset.menu = "blog";
+    blogLink.textContent = "Blog";
+
     if (logoutBtn) {
       sidebarEl.insertBefore(catalogoLink, logoutBtn);
       sidebarEl.insertBefore(proveedoresLink, logoutBtn);
+      sidebarEl.insertBefore(blogLink, logoutBtn);
     } else {
       sidebarEl.appendChild(catalogoLink);
       sidebarEl.appendChild(proveedoresLink);
+      sidebarEl.appendChild(blogLink);
     }
   }
 
@@ -323,6 +331,7 @@ document.addEventListener("DOMContentLoaded", () => {
         else if (text === "Reviews") await menuReviews();
         else if (item.dataset.menu === "catalogo") await menuCatalogoReservas();
         else if (item.dataset.menu === "proveedores") await menuProveedores();
+        else if (item.dataset.menu === "blog") await menuBlog();
 
         closeSidebarMobile();
       });
@@ -3843,4 +3852,202 @@ async function recordarPickupCatalogo(hotelNombre, excursionKey, turno, pickupVa
     // No bloqueamos el flujo de reserva por esto, solo lo dejamos en consola
     console.error("No se pudo recordar el pickup para la próxima vez:", err);
   }
+}
+
+// =======================
+// 📝 BLOG (artículos de puntacanagoing.com/blog)
+// =======================
+// El texto se escribe en Markdown; la web lo convierte a HTML (marked + DOMPurify).
+
+function mdAHtmlSeguro(md) {
+  if (!window.marked || !window.DOMPurify) return `<pre>${esc(md)}</pre>`;
+  return DOMPurify.sanitize(marked.parse(String(md || "")));
+}
+
+async function menuBlog() {
+  getContent().innerHTML = `<h2>Blog</h2><p>Cargando...</p>`;
+  const { data, error } = await supabaseClient
+    .from("posts")
+    .select("id, slug, titulo, publicado, publicado_at, updated_at")
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    console.error("Error cargando posts:", error);
+    getContent().innerHTML = `<h2>Blog</h2><p>⚠️ No se pudieron cargar los artículos.</p>`;
+    return;
+  }
+
+  const filas = (data || []).map(p => `
+    <tr>
+      <td><strong>${esc(p.titulo)}</strong><br><small style="opacity:.7;">/blog/${esc(p.slug)}</small></td>
+      <td>${p.publicado ? "🟢 Publicado" : "⚪ Borrador"}</td>
+      <td>${p.publicado_at ? esc(new Date(p.publicado_at).toLocaleDateString("es-DO")) : "-"}</td>
+      <td>
+        <button onclick="formBlog(${p.id})">✏️ Editar</button>
+        ${p.publicado ? `<a href="${WEB_BASE_URL}blog/${esc(p.slug)}" target="_blank" rel="noopener"><button type="button">🔗 Ver</button></a>` : ""}
+        <button onclick="eliminarPost(${p.id})">❌</button>
+      </td>
+    </tr>`).join("");
+
+  getContent().innerHTML = `
+    <h2>Blog</h2>
+    <p style="opacity:.8;">Artículos para Google y ChatGPT. Solo se ven en la web los que están <strong>publicados</strong>.</p>
+    <button type="button" onclick="formBlog()" style="margin-bottom:16px;">➕ Nuevo artículo</button>
+    ${data?.length ? `
+      <table class="reservations-table">
+        <tr><th>Título</th><th>Estado</th><th>Publicado</th><th>Acciones</th></tr>
+        ${filas}
+      </table>` : `<p>Todavía no hay artículos.</p>`}
+  `;
+}
+
+async function formBlog(id) {
+  let post = { titulo: "", slug: "", resumen: "", contenido: "", portada_url: "", tours: [], publicado: false };
+
+  const [{ data: productos }, postRes] = await Promise.all([
+    supabaseClient.from("productos").select("slug, nombre").eq("activo_web", true).order("nombre"),
+    id ? supabaseClient.from("posts").select("*").eq("id", id).single() : Promise.resolve({ data: null })
+  ]);
+  if (id) {
+    if (postRes.error || !postRes.data) { alert("No se encontró el artículo ⚠️"); return menuBlog(); }
+    post = postRes.data;
+  }
+  const elegidos = new Set(Array.isArray(post.tours) ? post.tours : []);
+
+  getContent().innerHTML = `
+    <button type="button" onclick="menuBlog()">⬅ Volver</button>
+    <h2>${id ? "Editar artículo" : "Nuevo artículo"}</h2>
+
+    <div style="display:grid; gap:14px; max-width:860px;">
+      <label>Título
+        <input id="post_titulo" value="${esc(post.titulo)}" placeholder="Ej: What to bring to Saona Island">
+      </label>
+
+      <label>Dirección (se genera sola del título)
+        <div style="display:flex; align-items:center; gap:6px;">
+          <span style="opacity:.7;">/blog/</span>
+          <input id="post_slug" value="${esc(post.slug)}" placeholder="what-to-bring-to-saona-island">
+        </div>
+      </label>
+
+      <label>Resumen (lo que sale en Google y al compartir; ideal 120–160 letras)
+        <textarea id="post_resumen" rows="2" maxlength="300">${esc(post.resumen)}</textarea>
+        <small id="post_resumen_n" style="opacity:.7;"></small>
+      </label>
+
+      <div>
+        <div>Foto de portada</div>
+        <img id="post_portada_img" src="${esc(post.portada_url || "")}" alt=""
+          style="${post.portada_url ? "" : "display:none;"} width:260px; height:150px; object-fit:cover; border-radius:10px; margin:6px 0;">
+        <input type="file" id="post_portada_file" accept="image/*">
+      </div>
+
+      <label>Texto del artículo (Markdown)
+        <small style="display:block; opacity:.7; margin:4px 0;">
+          ## Título de sección · **negrita** · - lista · [texto del enlace](https://www.puntacanagoing.com/tour/saona-classic) · ![foto](https://...)
+        </small>
+        <textarea id="post_contenido" rows="18" style="font-family:monospace;">${esc(post.contenido)}</textarea>
+      </label>
+
+      <div>
+        <div>Excursiones relacionadas (salen al final del artículo con botón de reservar)</div>
+        <div style="display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:6px; max-height:180px; overflow:auto;">
+          ${(productos || []).map(p => `
+            <label style="display:flex; gap:6px; align-items:center; font-weight:400;">
+              <input type="checkbox" class="post_tour" value="${esc(p.slug)}" ${elegidos.has(p.slug) ? "checked" : ""}> ${esc(p.nombre)}
+            </label>`).join("")}
+        </div>
+      </div>
+
+      <label style="display:flex; gap:8px; align-items:center;">
+        <input type="checkbox" id="post_publicado" ${post.publicado ? "checked" : ""}> Publicado (visible en la web)
+      </label>
+
+      <div style="display:flex; gap:10px;">
+        <button type="button" onclick="guardarPost(${id || "null"})">💾 Guardar</button>
+        <button type="button" onclick="vistaPreviaPost()">👁 Vista previa</button>
+      </div>
+
+      <div id="post_preview" style="display:none; background:#fff; color:#111; padding:20px; border-radius:12px; line-height:1.7;"></div>
+    </div>
+  `;
+
+  const titulo = document.getElementById("post_titulo");
+  const slug = document.getElementById("post_slug");
+  let slugManual = !!post.slug;
+  slug.addEventListener("input", () => { slugManual = true; });
+  titulo.addEventListener("input", () => { if (!slugManual) slug.value = slugify(titulo.value); });
+
+  const resumen = document.getElementById("post_resumen");
+  const contador = () => { document.getElementById("post_resumen_n").textContent = `${resumen.value.length} letras`; };
+  resumen.addEventListener("input", contador);
+  contador();
+
+  document.getElementById("post_portada_file").addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    const img = document.getElementById("post_portada_img");
+    if (f) { img.src = URL.createObjectURL(f); img.style.display = ""; }
+  });
+}
+
+function vistaPreviaPost() {
+  const box = document.getElementById("post_preview");
+  box.innerHTML = `<h1>${esc(document.getElementById("post_titulo").value)}</h1>` +
+    mdAHtmlSeguro(document.getElementById("post_contenido").value);
+  box.style.display = "block";
+  box.scrollIntoView({ behavior: "smooth" });
+}
+
+async function guardarPost(id) {
+  const titulo = document.getElementById("post_titulo").value.trim();
+  const slug = slugify(document.getElementById("post_slug").value || titulo);
+  const resumen = document.getElementById("post_resumen").value.trim();
+  const contenido = document.getElementById("post_contenido").value;
+  const publicado = document.getElementById("post_publicado").checked;
+  const tours = [...document.querySelectorAll(".post_tour:checked")].map(c => c.value);
+  const file = document.getElementById("post_portada_file").files[0];
+
+  if (!titulo || !slug) return alert("Pon un título ⚠️");
+  if (publicado && (!resumen || !contenido.trim())) return alert("Para publicar hace falta resumen y texto ⚠️");
+
+  const datos = { titulo, slug, resumen, contenido, tours, publicado, updated_at: new Date().toISOString() };
+
+  try {
+    if (file) {
+      if (!file.type.startsWith("image/")) throw new Error("La portada no es una imagen");
+      if (file.size > 8 * 1024 * 1024) throw new Error("La portada pesa más de 8 MB");
+      const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+      const ruta = `blog/${slug}-${Date.now()}.${ext}`;
+      const { error: upErr } = await supabaseClient.storage
+        .from("product-images")
+        .upload(ruta, file, { contentType: file.type, cacheControl: "31536000" });
+      if (upErr) throw upErr;
+      datos.portada_url = supabaseClient.storage.from("product-images").getPublicUrl(ruta).data.publicUrl;
+    }
+
+    // La fecha de publicación se fija la primera vez que se publica.
+    if (publicado) {
+      const previo = id ? (await supabaseClient.from("posts").select("publicado_at").eq("id", id).single()).data : null;
+      datos.publicado_at = previo?.publicado_at || new Date().toISOString();
+    }
+
+    const { error } = id
+      ? await supabaseClient.from("posts").update(datos).eq("id", id)
+      : await supabaseClient.from("posts").insert([datos]);
+    if (error) throw error;
+
+    alert(publicado ? `Artículo publicado ✅\n\n${WEB_BASE_URL}blog/${slug}` : "Borrador guardado ✅");
+    menuBlog();
+  } catch (err) {
+    console.error("Error guardando post:", err);
+    const msg = String(err.message || err);
+    alert(msg.includes("duplicate") ? "Ya existe un artículo con esa dirección. Cambia la dirección ⚠️" : "No se pudo guardar ⚠️\n\n" + msg);
+  }
+}
+
+async function eliminarPost(id) {
+  if (!confirm("¿Borrar este artículo? No se puede deshacer.")) return;
+  const { error } = await supabaseClient.from("posts").delete().eq("id", id);
+  if (error) { console.error(error); alert("No se pudo borrar ⚠️"); return; }
+  menuBlog();
 }
