@@ -279,7 +279,7 @@ document.addEventListener("DOMContentLoaded", () => {
     catalogoLink.href = "#";
     catalogoLink.className = "menu-item";
     catalogoLink.dataset.menu = "catalogo";
-    catalogoLink.textContent = "Catálogo (Beta)";
+    catalogoLink.textContent = "Nueva Reserva";
 
     const proveedoresLink = document.createElement("a");
     proveedoresLink.href = "#";
@@ -293,12 +293,13 @@ document.addEventListener("DOMContentLoaded", () => {
     blogLink.dataset.menu = "blog";
     blogLink.textContent = "Blog";
 
+    // "Nueva Reserva" (el catálogo) va justo debajo de "Reservas"
+    sidebarEl.querySelector(".menu-item").after(catalogoLink);
+
     if (logoutBtn) {
-      sidebarEl.insertBefore(catalogoLink, logoutBtn);
       sidebarEl.insertBefore(proveedoresLink, logoutBtn);
       sidebarEl.insertBefore(blogLink, logoutBtn);
     } else {
-      sidebarEl.appendChild(catalogoLink);
       sidebarEl.appendChild(proveedoresLink);
       sidebarEl.appendChild(blogLink);
     }
@@ -330,8 +331,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const text = item.textContent.trim();
 
-        if (text === "Nueva Reserva") await loadForm();
-        else if (text === "Reportes") await menuReportes();
+        if (text === "Reportes") await menuReportes();
         else if (text === "Reservas") await mostrarReservas();
         else if (text === "Nuevo Producto") menuProductos();
         else if (text === "Usuarios") await menuUsuarios();
@@ -1303,183 +1303,6 @@ async function eliminarHotel(id) {
   } catch (err) {
     console.error("Error eliminando hotel:", err);
     alert("No se pudo eliminar el hotel ⚠️");
-  }
-}
-
-// =======================
-// 🧾 FORMULARIO RESERVA
-// =======================
-async function loadForm() {
-  try {
-    const productos = await fetchProductos();
-    const hoteles = await fetchHoteles();
-
-    let opcionesExc = productos.map(p =>
-      `<option value="${p.slug || p.nombre}">${p.nombre}</option>`
-    ).join("");
-
-    let opcionesHoteles = hoteles.map(h =>
-      `<option value="${h.nombre}">${h.nombre}</option>`
-    ).join("");
-
-    getContent().innerHTML = `
-      <h2>Nueva Reserva</h2>
-
-      <form id="reservaForm">
-        <input type="text" id="cliente" placeholder="Nombre del cliente" required>
-        <input type="tel" id="telefono" placeholder="Teléfono" required>
-        <input type="email" id="email" placeholder="Email" required>
-
-        <select id="hotel" required>
-          <option value="">Seleccionar hotel</option>
-          ${opcionesHoteles}
-        </select>
-
-        <select id="excursion" required>
-          <option value="">Seleccionar excursión</option>
-          ${opcionesExc}
-        </select>
-
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <label>Adultos <input type="number" id="adultos" placeholder="Adultos" min="1" value="1" required></label>
-          <label>Niños <input type="number" id="ninos" placeholder="Niños" min="0" value="0"></label>
-        </div>
-
-        <label>Pick Up Time</label>
-        <select id="pickup" required>
-          <option value="">Seleccionar pickup</option>
-        </select>
-
-        <label>Fecha de la excursión</label>
-        <input type="date" id="fecha" required>
-
-        <label>Descuento ($)</label>
-        <input type="number" id="descuento" value="0" min="0">
-
-        <input type="number" id="precio" placeholder="Precio total" min="0" step="0.01">
-
-        <label style="display:flex; align-items:center; gap:8px; font-size:14px;">
-          <input type="checkbox" id="precioManual" style="width:auto;">
-          🔒 Precio manual
-        </label>
-
-        <button type="submit">Guardar Reserva</button>
-      </form>
-    `;
-
-    document.getElementById("excursion").addEventListener("change", autoDatos);
-    document.getElementById("hotel").addEventListener("change", autoDatos);
-    document.getElementById("adultos").addEventListener("input", autoDatos);
-    document.getElementById("ninos").addEventListener("input", autoDatos);
-    document.getElementById("descuento").addEventListener("input", autoDatos);
-    document.getElementById("precioManual").addEventListener("change", autoDatos);
-
-    document.getElementById("reservaForm")
-      .addEventListener("submit", guardarReserva);
-
-  } catch (err) {
-    console.error("Error cargando formulario:", err);
-    alert("No se pudo cargar el formulario ⚠️");
-  }
-}
-
-async function autoDatos() {
-  try {
-    const productos = await fetchProductos();
-    const hoteles = await fetchHoteles();
-
-    const excursion = document.getElementById("excursion").value;
-    const hotelNombre = document.getElementById("hotel").value;
-
-    const adultos = parseInt(document.getElementById("adultos").value) || 0;
-    const ninos = parseInt(document.getElementById("ninos").value) || 0;
-    const descuento = parseFloat(document.getElementById("descuento").value) || 0;
-    const precioManual = document.getElementById("precioManual")?.checked;
-
-    const precioInput = document.getElementById("precio");
-    const pickupSelect = document.getElementById("pickup");
-
-    const producto = productos.find(p => (p.slug || p.nombre) === excursion);
-
-    if (!precioManual) {
-      if (producto) {
-        let total = (adultos * (parseFloat(producto.adulto) || 0)) + (ninos * (parseFloat(producto.nino) || 0));
-        total = Math.max(0, total - descuento);
-        precioInput.value = total;
-      } else {
-        precioInput.value = "";
-      }
-    }
-
-    pickupSelect.innerHTML = `<option value="">Seleccionar pickup</option>`;
-
-    const hotel = hoteles.find(h => h.nombre === hotelNombre);
-
-    if (hotel && hotel.pickups && hotel.pickups[excursion]) {
-      const horariosObj = hotel.pickups[excursion];
-
-      if (horariosObj && typeof horariosObj === "object" && !Array.isArray(horariosObj)) {
-        Object.entries(horariosObj).forEach(([horaTour, pickup]) => {
-          if (pickup && String(pickup).trim() !== "") {
-            pickupSelect.innerHTML += `
-              <option value="${pickup}">
-                ${horaTour === "default" ? pickup : `${horaTour} → ${pickup}`}
-              </option>
-            `;
-          }
-        });
-      }
-
-      if (pickupSelect.options.length === 2) {
-        pickupSelect.selectedIndex = 1;
-      }
-    }
-
-  } catch (err) {
-    console.error("Error calculando datos:", err);
-  }
-}
-
-async function guardarReserva(e) {
-  e.preventDefault();
-
-  const reserva = {
-    cliente: document.getElementById("cliente").value.trim(),
-    telefono: document.getElementById("telefono").value.trim(),
-    email: document.getElementById("email").value.trim(),
-    hotel: document.getElementById("hotel").value,
-    excursion: document.getElementById("excursion").value,
-    adultos: parseInt(document.getElementById("adultos").value) || 1,
-    ninos: parseInt(document.getElementById("ninos").value) || 0,
-    pickup: document.getElementById("pickup").value,
-    fecha: document.getElementById("fecha").value,
-    precio: parseFloat(document.getElementById("precio").value) || 0,
-    descuento: parseFloat(document.getElementById("descuento").value) || 0
-  };
-
-  try {
-    const { data: creada, error } = await supabaseClient
-      .from("reservas")
-      .insert([reserva])
-      .select("id")
-      .single();
-
-    if (error) throw error;
-
-    let aviso = `Reserva guardada ✅\n\nTicket: ${codigoTicket("panel", creada.id)}`;
-
-    if (reserva.email && creada?.id) {
-      const enviado = await notificarCliente("nueva", "panel", creada.id);
-      aviso += enviado
-        ? `\n\nVoucher enviado a ${reserva.email} ✉️`
-        : "\n\n⚠️ No se pudo enviar el voucher por correo. Puedes reenviarlo desde el botón ✉️ Email.";
-    }
-
-    alert(aviso);
-    mostrarReservas();
-  } catch (err) {
-    console.error("Error guardando reserva:", err);
-    alert("No se pudo guardar la reserva ⚠️");
   }
 }
 
@@ -3498,18 +3321,18 @@ function renderReporteProveedores() {
 // =======================
 async function menuCatalogoReservas() {
   try {
-    getContent().innerHTML = `<h2>Catálogo de Excursiones</h2><p>Cargando...</p>`;
+    getContent().innerHTML = `<h2>Nueva Reserva</h2><p>Cargando...</p>`;
 
     const productos = await fetchProductos();
     window.__catalogoProductos = productos;
 
     if (productos.length === 0) {
-      getContent().innerHTML = `<h2>Catálogo de Excursiones</h2><p>No hay excursiones creadas aún.</p>`;
+      getContent().innerHTML = `<h2>Nueva Reserva</h2><p>No hay excursiones creadas aún.</p>`;
       return;
     }
 
     getContent().innerHTML = `
-      <h2>Catálogo de Excursiones</h2>
+      <h2>Nueva Reserva</h2>
       <input type="text" id="catalogo-buscar" placeholder="🔍 Buscar excursión..." style="margin-bottom:16px; max-width:320px;">
       <div id="catalogoGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:14px;"></div>
     `;
@@ -3519,7 +3342,7 @@ async function menuCatalogoReservas() {
 
   } catch (err) {
     console.error("Error cargando catálogo:", err);
-    getContent().innerHTML = `<h2>Catálogo de Excursiones</h2><p>⚠️ No se pudo cargar el catálogo.</p>`;
+    getContent().innerHTML = `<h2>Nueva Reserva</h2><p>⚠️ No se pudo cargar el catálogo.</p>`;
   }
 }
 
