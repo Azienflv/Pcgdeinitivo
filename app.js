@@ -309,15 +309,23 @@ document.addEventListener("DOMContentLoaded", () => {
     blogLink.dataset.menu = "blog";
     blogLink.textContent = "Blog";
 
+    const radarLink = document.createElement("a");
+    radarLink.href = "#";
+    radarLink.className = "menu-item";
+    radarLink.dataset.menu = "radar";
+    radarLink.textContent = "Radar";
+
     // "Nueva Reserva" (el catálogo) va justo debajo de "Reservas"
     sidebarEl.querySelector(".menu-item").after(catalogoLink);
 
     if (logoutBtn) {
       sidebarEl.insertBefore(proveedoresLink, logoutBtn);
       sidebarEl.insertBefore(blogLink, logoutBtn);
+      sidebarEl.insertBefore(radarLink, logoutBtn);
     } else {
       sidebarEl.appendChild(proveedoresLink);
       sidebarEl.appendChild(blogLink);
+      sidebarEl.appendChild(radarLink);
     }
   }
 
@@ -355,6 +363,7 @@ document.addEventListener("DOMContentLoaded", () => {
         else if (item.dataset.menu === "catalogo") await menuCatalogoReservas();
         else if (item.dataset.menu === "proveedores") await menuProveedores();
         else if (item.dataset.menu === "blog") await menuBlog();
+        else if (item.dataset.menu === "radar") await menuRadar();
 
         closeSidebarMobile();
       });
@@ -3986,4 +3995,195 @@ async function eliminarPost(id) {
   const { error } = await supabaseClient.from("posts").delete().eq("id", id);
   if (error) { console.error(error); alert("No se pudo borrar ⚠️"); return; }
   menuBlog();
+}
+
+// =======================
+// 📡 RADAR (Instagram de la competencia)
+// =======================
+// Los datos los recoge la Edge Function "radar" cada 15 min. Aquí solo se leen;
+// agregar, pausar, silenciar y quitar competidores es solo para admin.
+const RADAR_ESTADOS = {
+  normal: ["Normal", "badge-default"],
+  en_ascenso: ["📈 En ascenso", "badge-cash"],
+  viral: ["🔥 Viral", "badge-paid"],
+  mega_viral: ["🚀 Mega viral", "badge-manual"]
+};
+let radarDatos = { cuentas: [], posts: [] };
+
+function radarNum(n) {
+  return n === null || n === undefined ? "—" : Number(n).toLocaleString("es-DO");
+}
+
+function radarFecha(f) {
+  return new Date(f).toLocaleString("es-DO", {
+    timeZone: "America/Santo_Domingo", day: "numeric", month: "short", hour: "numeric", minute: "2-digit"
+  });
+}
+
+function radarEsAdmin() {
+  return JSON.parse(localStorage.getItem("currentUser") || "{}").rol === "admin";
+}
+
+async function menuRadar() {
+  getContent().innerHTML = `<h2>Radar</h2><p>Cargando...</p>`;
+  const hace72h = new Date(Date.now() - 72 * 36e5).toISOString();
+
+  const [cuentas, posts, ultima] = await Promise.all([
+    supabaseClient.from("radar_competidores").select("*").order("usuario"),
+    supabaseClient.from("radar_posts").select("*").gte("publicado_at", hace72h)
+      .order("score", { ascending: false, nullsFirst: false }).order("publicado_at", { ascending: false }),
+    supabaseClient.from("radar_ejecuciones").select("inicio, duracion_ms, ok, errores").order("id", { ascending: false }).limit(1)
+  ]);
+  const error = cuentas.error || posts.error || ultima.error;
+  if (error) {
+    console.error("Error cargando el radar:", error);
+    getContent().innerHTML = `<h2>Radar</h2><p>⚠️ No se pudo cargar el radar.</p>`;
+    return;
+  }
+
+  radarDatos = { cuentas: cuentas.data, posts: posts.data };
+  const admin = radarEsAdmin();
+  const rev = ultima.data[0];
+  const enCurso = rev && rev.duracion_ms === null && Date.now() - new Date(rev.inicio) < 3 * 6e4;
+  const excursiones = [...new Set(posts.data.map(p => p.excursion).filter(Boolean))].sort();
+
+  getContent().innerHTML = `
+    <h2>Radar</h2>
+    <p style="opacity:.8;">
+      ${rev ? `Última revisión: ${esc(radarFecha(rev.inicio))} ${rev.ok ? "✅" : enCurso ? "⏳ en curso" : `⚠️ ${esc(rev.errores[0]?.error || "no terminó")}`}`
+            : "Todavía no se ha hecho ninguna revisión."}
+      ${admin ? `<button type="button" id="radar_revisar" onclick="revisarRadar()">🔄 Revisar ahora</button>` : ""}
+    </p>
+
+    <h3>Publicaciones de las últimas 72 horas</h3>
+    <div style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+      <select id="radar_f_estado" aria-label="Filtrar por estado" onchange="pintarRadarPosts()">
+        <option value="">Todos los estados</option>
+        ${Object.entries(RADAR_ESTADOS).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join("")}
+      </select>
+      <select id="radar_f_cuenta" aria-label="Filtrar por competidor" onchange="pintarRadarPosts()">
+        <option value="">Todos los competidores</option>
+        ${cuentas.data.map(c => `<option value="${c.id}">@${esc(c.usuario)}</option>`).join("")}
+      </select>
+      <select id="radar_f_excursion" aria-label="Filtrar por excursión" onchange="pintarRadarPosts()">
+        <option value="">Todas las excursiones</option>
+        ${excursiones.map(x => `<option>${esc(x)}</option>`).join("")}
+      </select>
+    </div>
+    <div id="radar_posts"></div>
+
+    <h3 style="margin-top:28px;">Competidores (${cuentas.data.length})</h3>
+    ${admin ? `
+      <form onsubmit="agregarCompetidor(event)" style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+        <input id="radar_usuario" aria-label="Usuario de Instagram" placeholder="@usuario de Instagram" required
+          autocapitalize="off" autocorrect="off" spellcheck="false" style="max-width:280px;">
+        <button type="submit" id="radar_agregar">➕ Agregar</button>
+      </form>` : ""}
+    ${cuentas.data.length ? `
+      <table class="reservations-table">
+        <tr><th>Cuenta</th><th>Seguidores</th><th>Estado</th>${admin ? "<th>Acciones</th>" : ""}</tr>
+        ${cuentas.data.map(c => `
+          <tr>
+            <td>
+              ${c.foto_url ? `<img src="${esc(c.foto_url)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()"
+                style="width:32px; height:32px; border-radius:50%; vertical-align:middle; margin-right:6px;">` : ""}
+              <a href="https://www.instagram.com/${esc(c.usuario)}/" target="_blank" rel="noopener" style="color:inherit;">@${esc(c.usuario)}</a>
+            </td>
+            <td>${radarNum(c.seguidores)}</td>
+            <td>${!c.activo ? "⏸ Pausado" : c.error ? `⚠️ ${esc(c.error)}` : "🟢 Vigilando"}${c.silenciado ? " · 🔕 Sin alertas" : ""}</td>
+            ${admin ? `<td>
+              <button onclick="cambiarCompetidor(${c.id}, { activo: ${!c.activo} })">${c.activo ? "⏸ Pausar" : "▶️ Reanudar"}</button>
+              <button onclick="cambiarCompetidor(${c.id}, { silenciado: ${!c.silenciado} })">${c.silenciado ? "🔔 Activar alertas" : "🔕 Silenciar"}</button>
+              <button onclick="quitarCompetidor(${c.id})" aria-label="Quitar a @${esc(c.usuario)}">❌</button>
+            </td>` : ""}
+          </tr>`).join("")}
+      </table>` : `<p>Todavía no hay competidores en la lista.</p>`}
+  `;
+  pintarRadarPosts();
+}
+
+function pintarRadarPosts() {
+  const estado = document.getElementById("radar_f_estado").value;
+  const cuenta = document.getElementById("radar_f_cuenta").value;
+  const excursion = document.getElementById("radar_f_excursion").value;
+  const usuarios = new Map(radarDatos.cuentas.map(c => [c.id, c.usuario]));
+
+  const posts = radarDatos.posts.filter(p =>
+    (!estado || p.estado === estado) &&
+    (!cuenta || p.competidor_id === Number(cuenta)) &&
+    (!excursion || p.excursion === excursion));
+
+  document.getElementById("radar_posts").innerHTML = posts.length ? `
+    <table class="reservations-table">
+      <tr><th></th><th>Publicación</th><th>Estado</th><th>Vistas</th><th>Likes</th><th>Coment.</th><th>Interacción</th></tr>
+      ${posts.map(p => {
+        const horas = Math.max(1, (Date.now() - new Date(p.publicado_at)) / 36e5);
+        const [texto, clase] = RADAR_ESTADOS[p.estado];
+        const link = /^https:/.test(p.permalink || "") ? p.permalink : "";
+        return `
+        <tr>
+          <td>${p.miniatura_url ? `<img src="${esc(p.miniatura_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"
+            style="width:54px; height:72px; object-fit:cover; border-radius:8px;">` : ""}</td>
+          <td style="white-space:normal; min-width:240px;">
+            <strong>@${esc(usuarios.get(p.competidor_id))}</strong> · ${p.es_reel ? "Reel" : "Publicación"} · ${esc(radarFecha(p.publicado_at))}
+            ${p.excursion ? `<br>${esc(p.excursion)}` : ""}
+            <br><small style="opacity:.75;">${esc((p.texto || "").slice(0, 140))}</small>
+            ${link ? `<br><a href="${esc(link)}" target="_blank" rel="noopener" style="color:#7dd3fc;">Ver en Instagram</a>` : ""}
+          </td>
+          <td><span class="badge ${clase}">${texto}</span>${p.score !== null ? `<br><small>${radarNum(p.score)}× su normal</small>` : ""}</td>
+          <td>${radarNum(p.vistas)}${p.vistas !== null ? `<br><small>${radarNum(Math.round(p.vistas / horas))}/h</small>` : ""}</td>
+          <td>${radarNum(p.likes)}</td>
+          <td>${radarNum(p.comentarios)}</td>
+          <td>${p.vistas && p.likes !== null && p.comentarios !== null ? ((p.likes + p.comentarios) / p.vistas * 100).toFixed(1) + " %" : "—"}</td>
+        </tr>`;
+      }).join("")}
+    </table>` : `<p>No hay publicaciones que mostrar.</p>`;
+}
+
+// Llama a la función y devuelve su respuesta; si falla, lanza el mensaje que dio el servidor.
+async function llamarRadar(body) {
+  const { data, error } = await supabaseClient.functions.invoke("radar", { body });
+  if (!error) return data;
+  const detalle = await error.context?.json?.().catch(() => null);
+  throw new Error(detalle?.error || "El radar no responde");
+}
+
+async function agregarCompetidor(e) {
+  e.preventDefault();
+  const btn = document.getElementById("radar_agregar");
+  btn.disabled = true;
+  btn.textContent = "Comprobando...";
+  try {
+    await llamarRadar({ accion: "agregar", usuario: document.getElementById("radar_usuario").value });
+    await menuRadar();
+  } catch (err) {
+    alert("No se pudo agregar ⚠️\n\n" + err.message);
+    btn.disabled = false;
+    btn.textContent = "➕ Agregar";
+  }
+}
+
+async function revisarRadar() {
+  const btn = document.getElementById("radar_revisar");
+  btn.disabled = true;
+  btn.textContent = "Revisando...";
+  try {
+    await llamarRadar({ accion: "ciclo" });
+  } catch (err) {
+    alert("No se pudo revisar ⚠️\n\n" + err.message);
+  }
+  await menuRadar();
+}
+
+async function cambiarCompetidor(id, cambio) {
+  const { error } = await supabaseClient.from("radar_competidores").update(cambio).eq("id", id);
+  if (error) { console.error(error); alert("No se pudo guardar ⚠️"); return; }
+  menuRadar();
+}
+
+async function quitarCompetidor(id) {
+  if (!confirm("¿Quitar este competidor? Se borra también todo su historial y no se puede deshacer.\n\nPara dejar de vigilarlo sin perder el historial, usa Pausar.")) return;
+  const { error } = await supabaseClient.from("radar_competidores").delete().eq("id", id);
+  if (error) { console.error(error); alert("No se pudo quitar ⚠️"); return; }
+  menuRadar();
 }
