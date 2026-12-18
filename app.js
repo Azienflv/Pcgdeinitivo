@@ -9,6 +9,22 @@ function esc(str) {
   }[m]));
 }
 
+// Precio que se cobra hoy: misma regla que la web (cotizar_reserva en Supabase).
+function precioVigente(p) {
+  const adulto = parseFloat(p.adulto) || 0;
+  const nino = parseFloat(p.nino) || 0;
+  const promoAdulto = parseFloat(p.precio_promo_adulto) || 0;
+  if (!p.en_promocion || promoAdulto <= 0) return { adulto, nino };
+  return { adulto: promoAdulto, nino: parseFloat(p.precio_promo_nino) || nino };
+}
+
+// Un horario puede tener un pickup (texto) o varios (lista): siempre devuelve lista.
+function listaPickups(valor) {
+  return (Array.isArray(valor) ? valor : [valor])
+    .map(v => String(v ?? "").trim())
+    .filter(Boolean);
+}
+
 function safeId(text) {
   return String(text || "").replace(/\s+/g, "_").replace(/[^\w]/g, "");
 }
@@ -510,6 +526,7 @@ function normalizeVoucherData(reserva, tipo = "panel") {
     email: reserva.email || "-",
     hotel: reserva.hotel_name || "-",
     excursion: reserva.tour_name || reserva.tour_slug || "-",
+    hora: reserva.selected_time || "-",
     pickup: reserva.pickup_time || "-",
     fecha: reserva.selected_date || "-",
     adultos: reserva.adults || 0,
@@ -1141,7 +1158,16 @@ async function verHoteles() {
       html += `<h4>${h.nombre}</h4><ul>`;
 
       for (let exc in h.pickups) {
-        html += `<li>${exc} → ${h.pickups[exc] || "Sin horario"}</li>`;
+        const guardado = h.pickups[exc];
+        const turnos = guardado && typeof guardado === "object" && !Array.isArray(guardado)
+          ? guardado
+          : { default: guardado };
+        const texto = Object.entries(turnos)
+          .map(([hora, v]) => [hora, listaPickups(v).join(", ")])
+          .filter(([, v]) => v)
+          .map(([hora, v]) => hora === "default" ? v : `${hora}: ${v}`)
+          .join(" · ");
+        if (texto) html += `<li>${esc(exc)} → ${esc(texto)}</li>`;
       }
 
       html += `</ul>
@@ -1188,7 +1214,7 @@ async function editarHotel(id) {
     }
 
     if (typeof savedPickup === "object" && savedPickup !== null) {
-      return savedPickup[hora] || savedPickup.default || "";
+      return listaPickups(savedPickup[hora] || savedPickup.default).join("; ");
     }
 
     return savedPickup || "";
@@ -1207,9 +1233,10 @@ async function editarHotel(id) {
           </label>
 
           <input
-            type="time"
+            type="text"
             id="edit_pickup_${pid}_${index}"
-            value="${getSavedPickup(hora, index)}"
+            placeholder="Ej: 7:15 AM (varios: separados por ;)"
+            value="${esc(getSavedPickup(hora, index))}"
           >
         </div>
       `).join("")}
@@ -1261,10 +1288,10 @@ productos.forEach(p => {
 
   horariosProducto.forEach((hora, index) => {
     const input = document.getElementById(`edit_pickup_${pid}_${index}`);
-    const value = input?.value || "";
+    const lista = listaPickups((input?.value || "").split(";"));
 
-    if (value) {
-      pickups[key][hora] = value;
+    if (lista.length) {
+      pickups[key][hora] = lista.length === 1 ? lista[0] : lista;
     }
   });
 });
@@ -1411,6 +1438,7 @@ async function mostrarReservas() {
             <th>Hotel</th>
             <th>Habitación</th>
             <th>Excursión</th>
+            <th>Horario</th>
             <th>Pickup</th>
             <th>Fecha</th>
             <th>Precio</th>
@@ -1449,6 +1477,7 @@ async function mostrarReservas() {
             <td>${esc(r.hotel)}</td>
             <td>${esc(r.habitacion)}</td>
             <td>${esc(r.excursion)}</td>
+            <td>${esc(r.hora)}</td>
             <td>${esc(r.pickup)}</td>
             <td>${esc(r.fecha)}</td>
             <td>$${esc(r.precio)}</td>
@@ -1538,7 +1567,7 @@ async function editarReserva(id) {
     let opcionesExc = productos.map(p => {
       const valor = p.slug || p.nombre;
       const sel = productoActual && productoActual.id === p.id ? "selected" : "";
-      return `<option value="${esc(valor)}" ${sel}>${esc(p.nombre)}</option>`;
+      return `<option value="${esc(valor)}" data-id="${p.id}" ${sel}>${esc(p.nombre)}</option>`;
     }).join("");
 
     let opcionesHoteles = hoteles.map(h =>
@@ -1569,6 +1598,11 @@ async function editarReserva(id) {
           <label>Adultos <input type="number" id="edit_adultos" placeholder="Adultos" min="1" value="${esc(reserva.adultos || 1)}" required></label>
           <label>Niños <input type="number" id="edit_ninos" placeholder="Niños" min="0" value="${esc(reserva.ninos || 0)}"></label>
         </div>
+
+        <label>Horario de la excursión</label>
+        <select id="edit_hora" data-original="${esc(reserva.hora || "")}">
+          <option value="${esc(reserva.hora || "")}">${esc(reserva.hora || "Sin horario")}</option>
+        </select>
 
         <label>Pick Up Time</label>
         <select id="edit_pickup" required>
@@ -1626,6 +1660,7 @@ function normalizePanelReservation(r) {
     hotel: r.hotel || "-",
     habitacion: r.habitacion || "-",
     excursion: r.excursion || "-",
+    hora: r.hora || "-",
     pickup: r.pickup || "-",
     fecha: r.fecha || "-",
     adultos: r.adultos || 0,
@@ -1649,6 +1684,7 @@ function normalizeWebReservation(r) {
     hotel: r.hotel_name || "-",
     habitacion: r.room_number || r.habitacion || "-",
     excursion: r.tour_name || r.tour_slug || "-",
+    hora: r.selected_time || "-",
     pickup: r.pickup_time || "-",
     fecha: r.selected_date || "-",
     adultos: r.adults || 0,
@@ -1685,15 +1721,36 @@ async function autoDatosEdicion(pickupActual = "", recalcularPrecio = true) {
     const precioManual = document.getElementById("edit_precioManual")?.checked;
 
     if (recalcularPrecio && !precioManual && producto) {
-      let total = (adultos * (parseFloat(producto.adulto) || 0)) + (ninos * (parseFloat(producto.nino) || 0));
-      total = Math.max(0, total - descuento);
+      const precio = precioVigente(producto);
+      const total = Math.max(0, adultos * precio.adulto + ninos * precio.nino - descuento);
       document.getElementById("edit_precio").value = total;
     }
+
+    // =====================
+    // 🕐 HORARIO
+    // =====================
+    const horaSelect = document.getElementById("edit_hora");
+    const horarios = Array.isArray(producto?.horarios) ? producto.horarios : [];
+    horaSelect.dataset.excursion ??= excursion; // la excursión con la que se abrió
+    const cambioExcursion = excursion !== horaSelect.dataset.excursion;
+    const horaPrevia = horaSelect.value;
+    const opcionesHora = [...horarios];
+    // La hora guardada se conserva aunque ya no esté en el producto, salvo que cambie la excursión.
+    if (!cambioExcursion && horaSelect.dataset.original && !opcionesHora.includes(horaSelect.dataset.original)) {
+      opcionesHora.unshift(horaSelect.dataset.original);
+    }
+    horaSelect.innerHTML = `<option value="">${horarios.length ? "Elegir horario" : "Sin horario"}</option>` +
+      opcionesHora.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join("");
+    horaSelect.value = opcionesHora.includes(horaPrevia) ? horaPrevia
+      : (cambioExcursion && horarios.length === 1 ? horarios[0] : "");
+    // Las reservas viejas no tienen hora guardada: solo se exige si ya la tenía o si cambia la excursión.
+    horaSelect.required = opcionesHora.length > 0 && (cambioExcursion || !!horaSelect.dataset.original);
 
     // =====================
     // 🚐 PICKUPS
     // =====================
     const pickupSelect = document.getElementById("edit_pickup");
+    pickupActual = pickupSelect.value || pickupActual; // respeta lo que se acaba de elegir
     pickupSelect.innerHTML = `<option value="">Seleccionar pickup</option>`;
 
     const hotel = hoteles.find(h => h.nombre === hotelNombre);
@@ -1702,14 +1759,14 @@ async function autoDatosEdicion(pickupActual = "", recalcularPrecio = true) {
       const horariosObj = hotel.pickups[excursion];
 
       if (horariosObj && typeof horariosObj === "object" && !Array.isArray(horariosObj)) {
-        Object.entries(horariosObj).forEach(([horaTour, pickup]) => {
-          if (pickup && String(pickup).trim() !== "") {
+        Object.entries(horariosObj).forEach(([horaTour, guardados]) => {
+          listaPickups(guardados).forEach(pickup => {
             pickupSelect.innerHTML += `
               <option value="${esc(pickup)}">
                 ${esc(horaTour === "default" ? pickup : `${horaTour} → ${pickup}`)}
               </option>
             `;
-          }
+          });
         });
       }
 
@@ -1740,6 +1797,8 @@ async function guardarEdicionReserva(id) {
       hotel: document.getElementById("edit_hotel").value,
       habitacion: document.getElementById("edit_habitacion").value.trim() || null,
       excursion: document.getElementById("edit_excursion").value,
+      producto_id: Number(document.getElementById("edit_excursion").selectedOptions[0]?.dataset.id) || null,
+      hora: document.getElementById("edit_hora").value || null,
       adultos: parseInt(document.getElementById("edit_adultos").value) || 1,
       ninos: parseInt(document.getElementById("edit_ninos").value) || 0,
       pickup: document.getElementById("edit_pickup").value,
@@ -2095,6 +2154,7 @@ async function verVoucher(id) {
             <div><span>Hotel</span><strong>${esc(r.hotel)}</strong></div>
             <div><span>Room</span><strong>${esc(r.habitacion || "-")}</strong></div>
             <div><span>Date</span><strong>${esc(r.fecha)}</strong></div>
+            <div><span>Start Time</span><strong>${esc(r.hora || "-")}</strong></div>
             <div><span>Pick Up</span><strong>${esc(r.pickup || "-")}</strong></div>
           </div>
         </div>
@@ -2182,6 +2242,7 @@ async function verVoucherWeb(id) {
             <div><span>Client</span><strong>${esc(r.cliente)}</strong></div>
             <div><span>Hotel</span><strong>${esc(r.hotel)}</strong></div>
             <div><span>Date</span><strong>${esc(r.fecha)}</strong></div>
+            <div><span>Start Time</span><strong>${esc(r.hora || "-")}</strong></div>
             <div><span>Pick Up</span><strong>${esc(r.pickup || "-")}</strong></div>
           </div>
         </div>
@@ -3317,7 +3378,7 @@ function renderReporteProveedores() {
 }
 
 // =======================
-// 🗂️ CATÁLOGO DE RESERVAS (Beta, estilo NexusGo)
+// 🗂️ NUEVA RESERVA (catálogo de excursiones)
 // =======================
 async function menuCatalogoReservas() {
   try {
@@ -3365,6 +3426,7 @@ function renderCatalogoGrid() {
   grid.innerHTML = filtrados.map(p => {
     const horarios = Array.isArray(p.horarios) && p.horarios.length ? p.horarios : [];
     const horaBadge = horarios[0] || "Horario libre";
+    const precio = precioVigente(p);
     const img = p.imagen_url || (Array.isArray(p.imagenes_urls) && p.imagenes_urls[0]) || "";
 
     return `
@@ -3390,8 +3452,8 @@ function renderCatalogoGrid() {
         <div style="padding:10px;">
           <h4 style="margin:0 0 8px 0; font-size:15px;">${p.nombre}</h4>
           <div style="display:flex; justify-content:space-between; font-size:13px; color:#94a3b8;">
-            <span>Adulto: <strong style="color:#e2e8f0;">$${p.adulto ?? 0}</strong></span>
-            <span>Niño: <strong style="color:#e2e8f0;">$${p.nino ?? 0}</strong></span>
+            <span>Adulto: <strong style="color:#e2e8f0;">$${precio.adulto}</strong></span>
+            <span>Niño: <strong style="color:#e2e8f0;">$${precio.nino}</strong></span>
           </div>
         </div>
       </div>
@@ -3419,8 +3481,9 @@ async function abrirReservaCatalogo(productoId) {
 
     const turnoHTML = horariosProducto.length > 0 ? `
       <label style="font-size:13px; color:#94a3b8;">Horario</label>
-      <select id="cat-turno">
-        ${horariosProducto.map(h => `<option value="${h}">${h}</option>`).join("")}
+      <select id="cat-turno" required>
+        ${horariosProducto.length > 1 ? `<option value="">Elegir horario</option>` : ""}
+        ${horariosProducto.map(h => `<option value="${esc(h)}">${esc(h)}</option>`).join("")}
       </select>
     ` : "";
 
@@ -3491,6 +3554,11 @@ async function abrirReservaCatalogo(productoId) {
     document.getElementById("cat-ninos").addEventListener("input", autoDatosCatalogo);
     document.getElementById("cat-descuento").addEventListener("input", autoDatosCatalogo);
     document.getElementById("cat-precioManual").addEventListener("change", autoDatosCatalogo);
+    // Escribir un precio a mano lo marca como manual, para que no se recalcule encima.
+    document.getElementById("cat-precio").addEventListener("input", () => {
+      document.getElementById("cat-precioManual").checked = true;
+      autoDatosCatalogo();
+    });
 
     document.getElementById("cat-turno")?.addEventListener("change", sugerirPickupCatalogo);
 
@@ -3519,10 +3587,8 @@ async function abrirReservaCatalogo(productoId) {
 
 function autoDatosCatalogo() {
   const producto = window.__catalogoProductoActual;
-  const hoteles = window.__catalogoHoteles || [];
   if (!producto) return;
 
-  const hotelNombre = document.getElementById("cat-hotel")?.value || "";
   const adultos = parseInt(document.getElementById("cat-adultos")?.value) || 0;
   const ninos = parseInt(document.getElementById("cat-ninos")?.value) || 0;
   const descuento = parseFloat(document.getElementById("cat-descuento")?.value) || 0;
@@ -3531,8 +3597,8 @@ function autoDatosCatalogo() {
   const precioInput = document.getElementById("cat-precio");
   const totalPreview = document.getElementById("cat-total-preview");
 
-  let total = (adultos * (parseFloat(producto.adulto) || 0)) + (ninos * (parseFloat(producto.nino) || 0));
-  total = Math.max(0, total - descuento);
+  const precio = precioVigente(producto);
+  const total = Math.max(0, adultos * precio.adulto + ninos * precio.nino - descuento);
 
   if (!precioManual && precioInput) {
     precioInput.value = total;
@@ -3558,21 +3624,12 @@ function obtenerPickupsGuardados(hotel, excursionKey, turno) {
   const guardado = hotel.pickups[excursionKey];
   if (!guardado || typeof guardado !== "object") return [];
 
-  // Compatibilidad con datos viejos: antes se guardaba un solo string
-  // por turno en vez de una lista
-  const normalizarLista = (valor) => {
-    if (!valor) return [];
-    if (Array.isArray(valor)) return valor.filter(v => v && v.trim());
-    if (typeof valor === "string" && valor.trim()) return [valor.trim()];
-    return [];
-  };
-
-  const lista = normalizarLista(guardado[turno]);
+  const lista = listaPickups(guardado[turno]);
 
   // Si no hay nada para este turno pero sí un "default" (reservas hechas
   // antes de tener turnos), lo sumamos como opción también
   if (turno !== "default") {
-    normalizarLista(guardado.default).forEach(v => {
+    listaPickups(guardado.default).forEach(v => {
       if (!lista.includes(v)) lista.push(v);
     });
   }
@@ -3599,7 +3656,7 @@ function sugerirPickupCatalogo() {
   const guardados = obtenerPickupsGuardados(hotel, excursionKey, turno);
 
   if (guardados.length > 0) {
-    select.innerHTML = guardados.map(p => `<option value="${p}">${p}</option>`).join("")
+    select.innerHTML = guardados.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join("")
       + `<option value="__nuevo__">➕ Otro / nuevo pickup...</option>`;
     select.style.display = "";
     select.value = guardados[0];
@@ -3642,6 +3699,7 @@ async function guardarReservaCatalogo(e) {
     habitacion: document.getElementById("cat-habitacion").value.trim() || null,
     excursion: producto.slug || producto.nombre,
     producto_id: producto.id,
+    hora: document.getElementById("cat-turno")?.value || null,
     adultos: parseInt(document.getElementById("cat-adultos").value) || 1,
     ninos: parseInt(document.getElementById("cat-ninos").value) || 0,
     pickup: pickupFinal,
@@ -3649,6 +3707,11 @@ async function guardarReservaCatalogo(e) {
     precio: parseFloat(document.getElementById("cat-precio").value) || 0,
     descuento: parseFloat(document.getElementById("cat-descuento").value) || 0
   };
+
+  // Guardar también envía el voucher (tarda): sin esto, un doble clic crea dos reservas.
+  const boton = e.target.querySelector('button[type="submit"]');
+  boton.disabled = true;
+  boton.textContent = "Guardando...";
 
   try {
     const { data: creada, error } = await supabaseClient
@@ -3659,8 +3722,7 @@ async function guardarReservaCatalogo(e) {
 
     if (error) throw error;
 
-    // Recuerda el pickup escrito a mano para la próxima vez que se use
-    // este mismo hotel + excursión + turno, hasta que alguien lo cambie manualmente.
+    // Suma el pickup a los guardados de este hotel + excursión + turno.
     await recordarPickupCatalogo(reserva.hotel, reserva.excursion, getTurnoActualCatalogo(), pickupFinal);
 
     let aviso = `Reserva guardada ✅\n\nTicket: ${codigoTicket("panel", creada.id)}`;
@@ -3674,6 +3736,8 @@ async function guardarReservaCatalogo(e) {
     mostrarReservas();
   } catch (err) {
     console.error("Error guardando reserva desde catálogo:", err);
+    boton.disabled = false;
+    boton.textContent = "💾 Guardar Reserva";
     alert(
       "No se pudo guardar la reserva ⚠️\n\n" +
       "Error: " + (err.message || JSON.stringify(err))
@@ -3681,14 +3745,24 @@ async function guardarReservaCatalogo(e) {
   }
 }
 
-// Guarda/actualiza en hoteles.pickups el pickup usado para hotel+excursión+turno,
-// para que el próximo que reserve esa combinación (mismo turno) lo vea sugerido.
+// Añade el pickup a hoteles.pickups para hotel+excursión+turno, sin borrar los anteriores.
+// El primero de la lista es el habitual: es el que enseña la web.
 async function recordarPickupCatalogo(hotelNombre, excursionKey, turno, pickupValue) {
   if (!hotelNombre || !excursionKey || !pickupValue || !pickupValue.trim()) return;
 
   try {
-    const hotel = (window.__catalogoHoteles || []).find(h => h.nombre === hotelNombre);
-    if (!hotel) return;
+    // Se lee de nuevo: otra persona pudo añadir pickups mientras se llenaba el formulario.
+    const { data: hotel, error: errHotel } = await supabaseClient
+      .from("hoteles")
+      .select("id, pickups")
+      .eq("nombre", hotelNombre)
+      .limit(1)
+      .single();
+    if (errHotel) throw errHotel;
+
+    const guardados = obtenerPickupsGuardados(hotel, excursionKey, turno);
+    if (guardados.includes(pickupValue.trim())) return;
+    guardados.push(pickupValue.trim());
 
     const pickupsActual = (hotel.pickups && typeof hotel.pickups === "object") ? hotel.pickups : {};
     const pickupsExcursion = (pickupsActual[excursionKey] && typeof pickupsActual[excursionKey] === "object")
@@ -3699,7 +3773,7 @@ async function recordarPickupCatalogo(hotelNombre, excursionKey, turno, pickupVa
       ...pickupsActual,
       [excursionKey]: {
         ...pickupsExcursion,
-        [turno || "default"]: pickupValue.trim()
+        [turno]: guardados.length === 1 ? guardados[0] : guardados
       }
     };
 
@@ -3709,9 +3783,6 @@ async function recordarPickupCatalogo(hotelNombre, excursionKey, turno, pickupVa
       .eq("id", hotel.id);
 
     if (error) throw error;
-
-    // Actualiza la copia en memoria por si se hace otra reserva sin recargar
-    hotel.pickups = nuevosPickups;
 
   } catch (err) {
     // No bloqueamos el flujo de reserva por esto, solo lo dejamos en consola
