@@ -1,4 +1,4 @@
-const CACHE_NAME = "pcg-tours-v18"; // 🔥 cambia versión cada vez que actualices
+const CACHE_NAME = "pcg-tours-v19"; // 🔥 cambia versión cada vez que actualices
 
 const ASSETS = [
   "./",

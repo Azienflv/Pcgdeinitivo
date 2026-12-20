@@ -116,6 +116,7 @@ type Voucher = {
   hotel: string;
   habitacion: string;
   pickup: string;
+  buggies: Record<string, number> | null;
   adultos: number;
   ninos: number;
   total: number;
@@ -157,6 +158,7 @@ async function cargarReserva(fuente: string, id: number): Promise<{ v: Voucher; 
         hotel: r.hotel_name,
         habitacion: r.room_number || r.habitacion || "",
         pickup: r.pickup_time,
+        buggies: r.buggies || null,
         adultos: r.adults || 0,
         ninos: r.children || 0,
         total: Number(r.total || 0),
@@ -190,6 +192,7 @@ async function cargarReserva(fuente: string, id: number): Promise<{ v: Voucher; 
       hotel: r.hotel,
       habitacion: r.habitacion || "",
       pickup: r.pickup,
+      buggies: r.buggies || null,
       adultos: r.adultos || 0,
       ninos: r.ninos || 0,
       // "precio" ya es el total final (el panel le resta el descuento al calcularlo)
@@ -244,6 +247,12 @@ function buildEmail(tipo: string, v: Voucher): { subject: string; html: string }
   const waText = encodeURIComponent(`Hello PCG Tours, about my booking ${v.codigo}`);
   const personas = `${v.adultos} adult${v.adultos === 1 ? "" : "s"}${v.ninos ? `, ${v.ninos} child${v.ninos === 1 ? "" : "ren"}` : ""}`;
 
+  // { "2": 1 } -> "1 buggy (2 riders)"
+  const buggies = Object.entries(v.buggies || {})
+    .filter(([, n]) => n > 0)
+    .map(([size, n]) => `${n} ${n === 1 ? "buggy" : "buggies"} (${size} ${size === "1" ? "rider" : "riders"}${n === 1 ? "" : " each"})`)
+    .join(", ");
+
   const detalles = tipo === "cancelada"
     ? `
       <table role="presentation" width="100%" style="border-collapse:collapse;margin:8px 0 4px;">
@@ -260,7 +269,8 @@ function buildEmail(tipo: string, v: Voucher): { subject: string; html: string }
         ${fila("Pickup hotel", esc(v.hotel || "-"))}
         ${v.habitacion ? fila("Room", esc(v.habitacion)) : ""}
         ${fila("Pickup time", esc(v.pickup || "We will confirm it by WhatsApp"))}
-        ${fila("Guests", esc(personas))}
+        ${buggies ? fila("Buggies", esc(buggies)) : ""}
+        ${fila("Guests", esc(buggies ? `${v.adultos} ${v.adultos === 1 ? "rider" : "riders"}` : personas))}
         ${fila("Total", `$${esc(v.total.toFixed(2))} USD`, true)}
         ${fila("Payment", esc(v.pago))}
       </table>`;

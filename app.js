@@ -18,6 +18,47 @@ function precioVigente(p) {
   return { adulto: promoAdulto, nino: parseFloat(p.precio_promo_nino) || nino };
 }
 
+// Excursiones que se cobran por buggy: producto.precios_buggy = { personas en el buggy: precio del buggy }
+// y reserva.buggies = { personas en el buggy: cantidad }.
+function buggiesTexto(buggies, ingles = false) {
+  return Object.entries(buggies || {})
+    .filter(([, n]) => n > 0)
+    .map(([size, n]) => ingles
+      ? `${n} ${n == 1 ? "buggy" : "buggies"} (${size} ${size == 1 ? "rider" : "riders"}${n == 1 ? "" : " each"})`
+      : `${n} ${n == 1 ? "buggy" : "buggies"} de ${size} pers.`)
+    .join(", ");
+}
+
+function buggiesCamposHtml(precios, buggies) {
+  return `
+    <div style="border:1px solid #334155; border-radius:10px; padding:10px;">
+      <strong>🏎️ ¿Cuántos buggies?</strong>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:8px;">
+        ${Object.entries(precios).map(([size, precio]) => `
+          <label>Buggy de ${esc(size)} pers. ($${esc(precio)})
+            <input type="number" data-buggy="${esc(size)}" min="0" max="30" value="${esc(buggies?.[size] || 0)}">
+          </label>`).join("")}
+      </div>
+      <small>Los niños mayores de 3 años cuentan como una persona.</small>
+    </div>`;
+}
+
+// Lee los campos de arriba. null si no hay ninguno en pantalla o están todos a cero.
+function leerBuggies(precios) {
+  const buggies = {};
+  let personas = 0;
+  let total = 0;
+  document.querySelectorAll("[data-buggy]").forEach(input => {
+    const n = parseInt(input.value) || 0;
+    if (n <= 0) return;
+    const size = input.dataset.buggy;
+    buggies[size] = n;
+    personas += n * size;
+    total += n * (Number(precios?.[size]) || 0);
+  });
+  return personas ? { buggies, personas, total } : null;
+}
+
 // Un horario puede tener un pickup (texto) o varios (lista): siempre devuelve lista.
 function listaPickups(valor) {
   return (Array.isArray(valor) ? valor : [valor])
@@ -523,6 +564,7 @@ function normalizeVoucherData(reserva, tipo = "panel") {
       excursion: reserva.excursion || "-",
       pickup: reserva.pickup || "-",
       fecha: reserva.fecha || "-",
+      buggies: reserva.buggies || null,
       adultos: reserva.adultos || 0,
       ninos: reserva.ninos || 0,
       precio: reserva.precio || 0
@@ -538,6 +580,7 @@ function normalizeVoucherData(reserva, tipo = "panel") {
     hora: reserva.selected_time || "-",
     pickup: reserva.pickup_time || "-",
     fecha: reserva.selected_date || "-",
+    buggies: reserva.buggies || null,
     adultos: reserva.adults || 0,
     ninos: reserva.children || 0,
     precio: reserva.total || 0
@@ -764,7 +807,16 @@ async function editarProductos() {
             <label style="font-size:13px; color:#94a3b8;">Nombre visible</label>
             <input type="text" value="${p.nombre || ""}" id="nombre-${p.id}">
 
+            ${p.precios_buggy ? `
+            <label style="font-size:13px; color:#94a3b8;">🏎️ Precio de cada buggy según cuántos van en él</label>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              ${Object.entries(p.precios_buggy).map(([size, precio]) => `
+              <label style="font-size:13px;">${esc(size)} ${size == 1 ? "persona" : "personas"}
+                <input type="number" min="1" value="${esc(precio)}" data-precio-buggy="${esc(size)}" data-producto="${p.id}">
+              </label>`).join("")}
+            </div>` : ""}
+
+            <div style="display:${p.precios_buggy ? "none" : "grid"}; grid-template-columns:1fr 1fr; gap:10px;">
               <div>
                 <label style="font-size:13px; color:#94a3b8;">Precio adulto</label>
                 <input type="number" value="${p.adulto || 0}" id="adulto-${p.id}">
@@ -776,12 +828,12 @@ async function editarProductos() {
               </div>
             </div>
 
-            <label style="display:flex; align-items:center; gap:8px; font-size:14px; margin-top:6px;">
+            <label style="display:${p.precios_buggy ? "none" : "flex"}; align-items:center; gap:8px; font-size:14px; margin-top:6px;">
               <input type="checkbox" id="promo-${p.id}" ${p.en_promocion ? "checked" : ""} style="width:auto; margin:0;">
               🔥 En promoción
             </label>
 
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div style="display:${p.precios_buggy ? "none" : "grid"}; grid-template-columns:1fr 1fr; gap:10px;">
               <div>
                 <label style="font-size:13px; color:#94a3b8;">Precio promo adulto</label>
                 <input type="number" value="${p.precio_promo_adulto || ""}" id="promo-adulto-${p.id}" placeholder="Ej: 69">
@@ -921,6 +973,27 @@ async function actualizarProducto(id) {
   const precio_promo_adulto = parseFloat(document.getElementById(`promo-adulto-${id}`).value) || null;
   const precio_promo_nino = parseFloat(document.getElementById(`promo-nino-${id}`).value) || null;
 
+  // Por buggy: lo que enseña la web ("desde" y tachado) sale de la propia tabla de precios.
+  const camposBuggy = [...document.querySelectorAll(`[data-precio-buggy][data-producto="${id}"]`)];
+  let porBuggy = {};
+  if (camposBuggy.length) {
+    const precios_buggy = Object.fromEntries(camposBuggy.map(i => [i.dataset.precioBuggy, parseFloat(i.value) || 0]));
+    if (Object.values(precios_buggy).some(v => v <= 0)) {
+      alert("Todos los precios por buggy deben ser mayores que 0 ⚠️");
+      return;
+    }
+    const solo = precios_buggy[1];
+    const enPareja = precios_buggy[2] / 2;
+    porBuggy = {
+      precios_buggy,
+      adulto: solo,
+      nino: solo,
+      en_promocion: enPareja < solo,
+      precio_promo_adulto: enPareja,
+      precio_promo_nino: enPareja
+    };
+  }
+
   const horariosInput = document.getElementById(`horarios-${id}`).value.trim();
 
   const horarios = horariosInput
@@ -988,7 +1061,8 @@ try {
       en_promocion,
       precio_promo_adulto,
       precio_promo_nino,
-      proveedor_id
+      proveedor_id,
+      ...porBuggy
     })
     .eq("id", id);
 
@@ -1485,7 +1559,7 @@ async function mostrarReservas() {
             <td>${esc(r.telefono)}</td>
             <td>${esc(r.hotel)}</td>
             <td>${esc(r.habitacion)}</td>
-            <td>${esc(r.excursion)}</td>
+            <td>${esc(r.excursion)}${r.buggies ? `<br><small>${esc(buggiesTexto(r.buggies))}</small>` : ""}</td>
             <td>${esc(r.hora)}</td>
             <td>${esc(r.pickup)}</td>
             <td>${esc(r.fecha)}</td>
@@ -1603,7 +1677,9 @@ async function editarReserva(id) {
           ${opcionesExc}
         </select>
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        <div id="edit_buggies"></div>
+
+        <div id="edit_personas" style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
           <label>Adultos <input type="number" id="edit_adultos" placeholder="Adultos" min="1" value="${esc(reserva.adultos || 1)}" required></label>
           <label>Niños <input type="number" id="edit_ninos" placeholder="Niños" min="0" value="${esc(reserva.ninos || 0)}"></label>
         </div>
@@ -1636,7 +1712,19 @@ async function editarReserva(id) {
     `;
 
     const recalcular = () => autoDatosEdicion(reserva.pickup, true);
-    document.getElementById("edit_excursion").addEventListener("change", recalcular);
+
+    // Los campos de buggies solo salen en las excursiones que se cobran por buggy.
+    const pintarBuggies = (buggies) => {
+      const idProducto = Number(document.getElementById("edit_excursion").selectedOptions[0]?.dataset.id);
+      const precios = productos.find(p => p.id === idProducto)?.precios_buggy;
+      document.getElementById("edit_buggies").innerHTML = precios ? buggiesCamposHtml(precios, buggies) : "";
+    };
+    pintarBuggies(reserva.buggies);
+    document.getElementById("edit_buggies").addEventListener("input", recalcular);
+    document.getElementById("edit_excursion").addEventListener("change", () => {
+      pintarBuggies(null);
+      recalcular();
+    });
     document.getElementById("edit_hotel").addEventListener("change", recalcular);
     document.getElementById("edit_adultos").addEventListener("input", recalcular);
     document.getElementById("edit_ninos").addEventListener("input", recalcular);
@@ -1672,6 +1760,7 @@ function normalizePanelReservation(r) {
     hora: r.hora || "-",
     pickup: r.pickup || "-",
     fecha: r.fecha || "-",
+    buggies: r.buggies || null,
     adultos: r.adultos || 0,
     ninos: r.ninos || 0,
     precio: r.precio || 0,
@@ -1696,6 +1785,7 @@ function normalizeWebReservation(r) {
     hora: r.selected_time || "-",
     pickup: r.pickup_time || "-",
     fecha: r.selected_date || "-",
+    buggies: r.buggies || null,
     adultos: r.adults || 0,
     ninos: r.children || 0,
     precio: r.total || 0,
@@ -1728,11 +1818,14 @@ async function autoDatosEdicion(pickupActual = "", recalcularPrecio = true) {
     // 💰 CALCULAR PRECIO
     // =====================
     const precioManual = document.getElementById("edit_precioManual")?.checked;
+    const elegidos = leerBuggies(producto?.precios_buggy);
+    document.getElementById("edit_personas").style.display = elegidos ? "none" : "grid";
 
-    if (recalcularPrecio && !precioManual && producto) {
+    // Reserva vieja sin buggies elegidos: no se sabe el reparto, así que el precio guardado no se toca.
+    if (recalcularPrecio && !precioManual && producto && (elegidos || !producto.precios_buggy)) {
       const precio = precioVigente(producto);
-      const total = Math.max(0, adultos * precio.adulto + ninos * precio.nino - descuento);
-      document.getElementById("edit_precio").value = total;
+      const bruto = elegidos ? elegidos.total : adultos * precio.adulto + ninos * precio.nino;
+      document.getElementById("edit_precio").value = Math.max(0, bruto - descuento);
     }
 
     // =====================
@@ -1799,6 +1892,13 @@ async function autoDatosEdicion(pickupActual = "", recalcularPrecio = true) {
 // =======================
 async function guardarEdicionReserva(id) {
   try {
+    const elegidos = leerBuggies();
+    const excursionCambiada = document.getElementById("edit_excursion").value !== document.getElementById("edit_hora").dataset.excursion;
+    if (!elegidos && excursionCambiada && document.querySelector("[data-buggy]")) {
+      alert("Indica cuántos buggies lleva la reserva ⚠️");
+      return;
+    }
+
     const reservaActualizada = {
       cliente: document.getElementById("edit_cliente").value.trim(),
       telefono: document.getElementById("edit_telefono").value.trim(),
@@ -1808,8 +1908,9 @@ async function guardarEdicionReserva(id) {
       excursion: document.getElementById("edit_excursion").value,
       producto_id: Number(document.getElementById("edit_excursion").selectedOptions[0]?.dataset.id) || null,
       hora: document.getElementById("edit_hora").value || null,
-      adultos: parseInt(document.getElementById("edit_adultos").value) || 1,
-      ninos: parseInt(document.getElementById("edit_ninos").value) || 0,
+      buggies: elegidos?.buggies || null,
+      adultos: elegidos?.personas || parseInt(document.getElementById("edit_adultos").value) || 1,
+      ninos: elegidos ? 0 : parseInt(document.getElementById("edit_ninos").value) || 0,
       pickup: document.getElementById("edit_pickup").value,
       fecha: document.getElementById("edit_fecha").value,
       precio: parseFloat(document.getElementById("edit_precio").value) || 0,
@@ -1835,6 +1936,9 @@ async function guardarEdicionReserva(id) {
 async function editarReservaWeb(id) {
   try {
     const reserva = await fetchWebReservationById(id);
+    const preciosBuggy = reserva.buggies
+      ? (await fetchProductos()).find(p => p.slug === reserva.tour_slug)?.precios_buggy
+      : null;
 
     getContent().innerHTML = `
       <h2>Editar Reserva Web</h2>
@@ -1851,7 +1955,9 @@ async function editarReservaWeb(id) {
         <input type="date" id="edit_web_fecha" value="${esc(reserva.selected_date || "")}" required>
         <input type="text" id="edit_web_hora" placeholder="Hora" value="${esc(reserva.selected_time || "")}" required>
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        ${preciosBuggy ? `<div id="edit_web_buggies">${buggiesCamposHtml(preciosBuggy, reserva.buggies)}</div>` : ""}
+
+        <div style="display:${preciosBuggy ? "none" : "grid"}; grid-template-columns:1fr 1fr; gap:10px;">
           <label>Adultos <input type="number" id="edit_web_adultos" placeholder="Adultos" min="1" value="${esc(reserva.adults || 1)}" required></label>
           <label>Niños <input type="number" id="edit_web_ninos" placeholder="Niños" min="0" value="${esc(reserva.children || 0)}" required></label>
         </div>
@@ -1873,6 +1979,10 @@ async function editarReservaWeb(id) {
       </form>
     `;
 
+    document.getElementById("edit_web_buggies")?.addEventListener("input", () => {
+      document.getElementById("edit_web_total").value = leerBuggies(preciosBuggy)?.total || 0;
+    });
+
     document.getElementById("editReservaWebForm")
       .addEventListener("submit", function(e) {
         e.preventDefault();
@@ -1887,6 +1997,12 @@ async function editarReservaWeb(id) {
 
 async function guardarEdicionReservaWeb(id, originalTourSlug) {
   try {
+    const elegidos = leerBuggies();
+    if (!elegidos && document.querySelector("[data-buggy]")) {
+      alert("Indica cuántos buggies lleva la reserva ⚠️");
+      return;
+    }
+
     const reservaActualizada = {
       client_name: document.getElementById("edit_web_cliente").value.trim(),
       phone: document.getElementById("edit_web_telefono").value.trim(),
@@ -1896,7 +2012,8 @@ async function guardarEdicionReservaWeb(id, originalTourSlug) {
       pickup_time: document.getElementById("edit_web_pickup").value.trim(),
       selected_date: document.getElementById("edit_web_fecha").value,
       selected_time: document.getElementById("edit_web_hora").value.trim(),
-      adults: parseInt(document.getElementById("edit_web_adultos").value) || 1,
+      ...(elegidos ? { buggies: elegidos.buggies } : {}),
+      adults: elegidos?.personas || parseInt(document.getElementById("edit_web_adultos").value) || 1,
       children: parseInt(document.getElementById("edit_web_ninos").value) || 0,
       total: parseFloat(document.getElementById("edit_web_total").value) || 0,
       status: document.getElementById("edit_web_status").value,
@@ -1961,8 +2078,9 @@ async function abrirWhatsAppReservaWeb(id) {
       `Fecha: ${r.selected_date || "-"}\n` +
       `Hora: ${r.selected_time || "-"}\n` +
       `Hotel: ${r.hotel_name || "-"}\n` +
-      `Adultos: ${r.adults || 0}\n` +
-      `Niños: ${r.children || 0}\n` +
+      (r.buggies
+        ? `Buggies: ${buggiesTexto(r.buggies)}\nPersonas: ${r.adults || 0}\n`
+        : `Adultos: ${r.adults || 0}\nNiños: ${r.children || 0}\n`) +
       `Total: $${r.total || 0} USD`;
 
     const phone = (r.phone || "").replace(/[^\d]/g, "");
@@ -2172,8 +2290,13 @@ async function verVoucher(id) {
           <h3>Tour Details</h3>
           <div class="voucher-grid">
             <div><span>Excursion</span><strong>${esc(nombreExcursion)}</strong></div>
+            ${r.buggies ? `
+            <div><span>Buggies</span><strong>${esc(buggiesTexto(r.buggies, true))}</strong></div>
+            <div><span>Riders</span><strong>${esc(r.adultos)}</strong></div>
+            ` : `
             <div><span>Adults</span><strong>${esc(r.adultos)}</strong></div>
             <div><span>Children</span><strong>${esc(r.ninos)}</strong></div>
+            `}
             <div><span>Total</span><strong class="voucher-total">$${esc(r.precio)}</strong></div>
           </div>
         </div>
@@ -2260,8 +2383,13 @@ async function verVoucherWeb(id) {
           <h3>Tour Details</h3>
           <div class="voucher-grid">
             <div><span>Excursion</span><strong>${esc(r.excursion)}</strong></div>
+            ${r.buggies ? `
+            <div><span>Buggies</span><strong>${esc(buggiesTexto(r.buggies, true))}</strong></div>
+            <div><span>Riders</span><strong>${esc(r.adultos)}</strong></div>
+            ` : `
             <div><span>Adults</span><strong>${esc(r.adultos)}</strong></div>
             <div><span>Children</span><strong>${esc(r.ninos)}</strong></div>
+            `}
             <div><span>Total</span><strong class="voucher-total">$${esc(r.precio)}</strong></div>
           </div>
         </div>
@@ -3461,8 +3589,10 @@ function renderCatalogoGrid() {
         <div style="padding:10px;">
           <h4 style="margin:0 0 8px 0; font-size:15px;">${p.nombre}</h4>
           <div style="display:flex; justify-content:space-between; font-size:13px; color:#94a3b8;">
-            <span>Adulto: <strong style="color:#e2e8f0;">$${precio.adulto}</strong></span>
-            <span>Niño: <strong style="color:#e2e8f0;">$${precio.nino}</strong></span>
+            ${p.precios_buggy
+              ? `<span>Por buggy: ${Object.entries(p.precios_buggy).map(([n, $]) => `${esc(n)}p <strong style="color:#e2e8f0;">$${esc($)}</strong>`).join(" · ")}</span>`
+              : `<span>Adulto: <strong style="color:#e2e8f0;">$${precio.adulto}</strong></span>
+            <span>Niño: <strong style="color:#e2e8f0;">$${precio.nino}</strong></span>`}
           </div>
         </div>
       </div>
@@ -3515,6 +3645,7 @@ async function abrirReservaCatalogo(productoId) {
         <label style="font-size:13px; color:#94a3b8;">Número de habitación</label>
         <input type="text" id="cat-habitacion" placeholder="Ej: 1204">
 
+        ${producto.precios_buggy ? `<div id="cat-buggies">${buggiesCamposHtml(producto.precios_buggy)}</div>` : `
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
           <div>
             <label style="font-size:13px; color:#94a3b8;">Adultos</label>
@@ -3524,7 +3655,7 @@ async function abrirReservaCatalogo(productoId) {
             <label style="font-size:13px; color:#94a3b8;">Niños</label>
             <input type="number" id="cat-ninos" min="0" value="0">
           </div>
-        </div>
+        </div>`}
 
         ${turnoHTML}
 
@@ -3559,8 +3690,9 @@ async function abrirReservaCatalogo(productoId) {
       autoDatosCatalogo();
       sugerirPickupCatalogo();
     });
-    document.getElementById("cat-adultos").addEventListener("input", autoDatosCatalogo);
-    document.getElementById("cat-ninos").addEventListener("input", autoDatosCatalogo);
+    document.getElementById("cat-buggies")?.addEventListener("input", autoDatosCatalogo);
+    document.getElementById("cat-adultos")?.addEventListener("input", autoDatosCatalogo);
+    document.getElementById("cat-ninos")?.addEventListener("input", autoDatosCatalogo);
     document.getElementById("cat-descuento").addEventListener("input", autoDatosCatalogo);
     document.getElementById("cat-precioManual").addEventListener("change", autoDatosCatalogo);
     // Escribir un precio a mano lo marca como manual, para que no se recalcule encima.
@@ -3607,7 +3739,10 @@ function autoDatosCatalogo() {
   const totalPreview = document.getElementById("cat-total-preview");
 
   const precio = precioVigente(producto);
-  const total = Math.max(0, adultos * precio.adulto + ninos * precio.nino - descuento);
+  const bruto = producto.precios_buggy
+    ? leerBuggies(producto.precios_buggy)?.total || 0
+    : adultos * precio.adulto + ninos * precio.nino;
+  const total = Math.max(0, bruto - descuento);
 
   if (!precioManual && precioInput) {
     precioInput.value = total;
@@ -3700,6 +3835,12 @@ async function guardarReservaCatalogo(e) {
     return;
   }
 
+  const elegidos = leerBuggies();
+  if (producto.precios_buggy && !elegidos) {
+    alert("Indica cuántos buggies lleva la reserva ⚠️");
+    return;
+  }
+
   const reserva = {
     cliente: document.getElementById("cat-cliente").value.trim(),
     telefono: document.getElementById("cat-telefono").value.trim(),
@@ -3709,8 +3850,9 @@ async function guardarReservaCatalogo(e) {
     excursion: producto.slug || producto.nombre,
     producto_id: producto.id,
     hora: document.getElementById("cat-turno")?.value || null,
-    adultos: parseInt(document.getElementById("cat-adultos").value) || 1,
-    ninos: parseInt(document.getElementById("cat-ninos").value) || 0,
+    buggies: elegidos?.buggies || null,
+    adultos: elegidos?.personas || parseInt(document.getElementById("cat-adultos")?.value) || 1,
+    ninos: parseInt(document.getElementById("cat-ninos")?.value) || 0,
     pickup: pickupFinal,
     fecha: document.getElementById("cat-fecha").value,
     precio: parseFloat(document.getElementById("cat-precio").value) || 0,
