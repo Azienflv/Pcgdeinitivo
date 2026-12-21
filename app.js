@@ -18,6 +18,22 @@ function precioVigente(p) {
   return { adulto: promoAdulto, nino: parseFloat(p.precio_promo_nino) || nino };
 }
 
+// Total sin descuento. precio_grupo = { precio, personas incluidas, extra por persona de más, maximo }
+function totalPersonas(producto, adultos, ninos) {
+  const g = producto.precio_grupo;
+  if (g) return g.precio + Math.max(0, adultos + ninos - g.personas) * g.extra;
+  const precio = precioVigente(producto);
+  return adultos * precio.adulto + ninos * precio.nino;
+}
+
+// Avisa si la reserva pasa del máximo de personas del grupo.
+function pasaDelMaximo(producto, personas) {
+  const maximo = producto?.precio_grupo?.maximo;
+  if (!maximo || personas <= maximo) return false;
+  alert(`El máximo es de ${maximo} personas por bote ⚠️`);
+  return true;
+}
+
 // Excursiones que se cobran por buggy: producto.precios_buggy = { personas en el buggy: precio del buggy }
 // y reserva.buggies = { personas en el buggy: cantidad }.
 function buggiesTexto(buggies, ingles = false) {
@@ -816,7 +832,16 @@ async function editarProductos() {
               </label>`).join("")}
             </div>` : ""}
 
-            <div style="display:${p.precios_buggy ? "none" : "grid"}; grid-template-columns:1fr 1fr; gap:10px;">
+            ${p.precio_grupo ? `
+            <label style="font-size:13px; color:#94a3b8;">👥 Precio por grupo (privado)</label>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+              ${[["precio", "Precio del grupo ($)"], ["personas", "Personas incluidas"], ["extra", "Cada persona de más ($)"], ["maximo", "Máximo de personas"]].map(([campo, texto]) => `
+              <label style="font-size:13px;">${texto}
+                <input type="number" min="1" value="${esc(p.precio_grupo[campo])}" data-precio-grupo="${campo}" data-producto="${p.id}">
+              </label>`).join("")}
+            </div>` : ""}
+
+            <div style="display:${p.precios_buggy || p.precio_grupo ? "none" : "grid"}; grid-template-columns:1fr 1fr; gap:10px;">
               <div>
                 <label style="font-size:13px; color:#94a3b8;">Precio adulto</label>
                 <input type="number" value="${p.adulto || 0}" id="adulto-${p.id}">
@@ -828,12 +853,12 @@ async function editarProductos() {
               </div>
             </div>
 
-            <label style="display:${p.precios_buggy ? "none" : "flex"}; align-items:center; gap:8px; font-size:14px; margin-top:6px;">
+            <label style="display:${p.precios_buggy || p.precio_grupo ? "none" : "flex"}; align-items:center; gap:8px; font-size:14px; margin-top:6px;">
               <input type="checkbox" id="promo-${p.id}" ${p.en_promocion ? "checked" : ""} style="width:auto; margin:0;">
               🔥 En promoción
             </label>
 
-            <div style="display:${p.precios_buggy ? "none" : "grid"}; grid-template-columns:1fr 1fr; gap:10px;">
+            <div style="display:${p.precios_buggy || p.precio_grupo ? "none" : "grid"}; grid-template-columns:1fr 1fr; gap:10px;">
               <div>
                 <label style="font-size:13px; color:#94a3b8;">Precio promo adulto</label>
                 <input type="number" value="${p.precio_promo_adulto || ""}" id="promo-adulto-${p.id}" placeholder="Ej: 69">
@@ -994,6 +1019,18 @@ async function actualizarProducto(id) {
     };
   }
 
+  // Por grupo: el "desde" de la web es el precio del grupo.
+  const camposGrupo = [...document.querySelectorAll(`[data-precio-grupo][data-producto="${id}"]`)];
+  let porGrupo = {};
+  if (camposGrupo.length) {
+    const precio_grupo = Object.fromEntries(camposGrupo.map(i => [i.dataset.precioGrupo, Number(i.value) || 0]));
+    if (Object.values(precio_grupo).some(v => v <= 0) || !Number.isInteger(precio_grupo.personas) || !Number.isInteger(precio_grupo.maximo)) {
+      alert("Los datos del precio por grupo deben ser mayores que 0, y las personas sin decimales ⚠️");
+      return;
+    }
+    porGrupo = { precio_grupo, adulto: precio_grupo.precio, nino: precio_grupo.precio, en_promocion: false };
+  }
+
   const horariosInput = document.getElementById(`horarios-${id}`).value.trim();
 
   const horarios = horariosInput
@@ -1062,7 +1099,8 @@ try {
       precio_promo_adulto,
       precio_promo_nino,
       proveedor_id,
-      ...porBuggy
+      ...porBuggy,
+      ...porGrupo
     })
     .eq("id", id);
 
@@ -1823,8 +1861,7 @@ async function autoDatosEdicion(pickupActual = "", recalcularPrecio = true) {
 
     // Reserva vieja sin buggies elegidos: no se sabe el reparto, así que el precio guardado no se toca.
     if (recalcularPrecio && !precioManual && producto && (elegidos || !producto.precios_buggy)) {
-      const precio = precioVigente(producto);
-      const bruto = elegidos ? elegidos.total : adultos * precio.adulto + ninos * precio.nino;
+      const bruto = elegidos ? elegidos.total : totalPersonas(producto, adultos, ninos);
       document.getElementById("edit_precio").value = Math.max(0, bruto - descuento);
     }
 
@@ -1916,6 +1953,9 @@ async function guardarEdicionReserva(id) {
       precio: parseFloat(document.getElementById("edit_precio").value) || 0,
       descuento: parseFloat(document.getElementById("edit_descuento").value) || 0
     };
+
+    const producto = (await fetchProductos()).find(p => p.id === reservaActualizada.producto_id);
+    if (pasaDelMaximo(producto, reservaActualizada.adultos + reservaActualizada.ninos)) return;
 
     const { error } = await supabaseClient
       .from("reservas")
@@ -3591,6 +3631,8 @@ function renderCatalogoGrid() {
           <div style="display:flex; justify-content:space-between; font-size:13px; color:#94a3b8;">
             ${p.precios_buggy
               ? `<span>Por buggy: ${Object.entries(p.precios_buggy).map(([n, $]) => `${esc(n)}p <strong style="color:#e2e8f0;">$${esc($)}</strong>`).join(" · ")}</span>`
+              : p.precio_grupo
+              ? `<span>Grupo hasta ${esc(p.precio_grupo.personas)}: <strong style="color:#e2e8f0;">$${esc(p.precio_grupo.precio)}</strong> · extra <strong style="color:#e2e8f0;">$${esc(p.precio_grupo.extra)}</strong></span>`
               : `<span>Adulto: <strong style="color:#e2e8f0;">$${precio.adulto}</strong></span>
             <span>Niño: <strong style="color:#e2e8f0;">$${precio.nino}</strong></span>`}
           </div>
@@ -3738,10 +3780,9 @@ function autoDatosCatalogo() {
   const precioInput = document.getElementById("cat-precio");
   const totalPreview = document.getElementById("cat-total-preview");
 
-  const precio = precioVigente(producto);
   const bruto = producto.precios_buggy
     ? leerBuggies(producto.precios_buggy)?.total || 0
-    : adultos * precio.adulto + ninos * precio.nino;
+    : totalPersonas(producto, adultos, ninos);
   const total = Math.max(0, bruto - descuento);
 
   if (!precioManual && precioInput) {
@@ -3858,6 +3899,8 @@ async function guardarReservaCatalogo(e) {
     precio: parseFloat(document.getElementById("cat-precio").value) || 0,
     descuento: parseFloat(document.getElementById("cat-descuento").value) || 0
   };
+
+  if (pasaDelMaximo(producto, reserva.adultos + reserva.ninos)) return;
 
   // Guardar también envía el voucher (tarda): sin esto, un doble clic crea dos reservas.
   const boton = e.target.querySelector('button[type="submit"]');
