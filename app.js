@@ -26,6 +26,21 @@ function totalPersonas(producto, adultos, ninos) {
   return adultos * precio.adulto + ninos * precio.nino;
 }
 
+// Si la excursión tiene límite de reservas y ese horario (o día) ya está lleno, pide confirmación.
+async function confirmaCupo(producto, fecha, hora, excluirId = null) {
+  if (!producto?.limite_reservas || !fecha) return true;
+  const { data: ocupadas, error } = await supabaseClient.rpc("reservas_ocupadas", {
+    p_producto: producto.id, p_fecha: fecha, p_hora: hora || "", p_excluir_panel: excluirId
+  });
+  if (error) {
+    console.error("Error contando reservas:", error);
+    return confirm("No se pudo comprobar el límite de reservas. ¿Guardar igual?");
+  }
+  if (ocupadas < producto.limite_reservas) return true;
+  const cuando = Array.isArray(producto.horarios) && producto.horarios.length ? `el ${fecha} a las ${hora || "-"}` : `el ${fecha}`;
+  return confirm(`${producto.nombre} ya tiene ${ocupadas} de ${producto.limite_reservas} reservas ${cuando} ⚠️\n\n¿Guardar igual?`);
+}
+
 // Avisa si la reserva pasa del máximo de personas del grupo.
 function pasaDelMaximo(producto, personas) {
   const maximo = producto?.precio_grupo?.maximo;
@@ -710,6 +725,9 @@ async function loadProducto() {
       <label style="font-size:13px; color:#94a3b8;">Capacidad máxima</label>
       <input type="number" id="capacidadExcursion" placeholder="Ej: 20">
 
+      <label style="font-size:13px; color:#94a3b8;">Límite de reservas por horario (0 = sin límite)</label>
+      <input type="number" id="limiteExcursion" min="0" value="0">
+
       <label style="font-size:13px; color:#94a3b8;">Horarios disponibles (separados por coma)</label>
       <input type="text" id="horariosExcursion" placeholder="Ej: 7:00 AM, 8:20 AM, 9:45 AM">
 
@@ -738,6 +756,7 @@ async function guardarProducto(e) {
   const adulto = parseFloat(document.getElementById("precioAdulto").value) || 0;
   const nino = parseFloat(document.getElementById("precioNino").value) || 0;
   const capacidad_maxima = parseInt(document.getElementById("capacidadExcursion").value) || 0;
+  const limite_reservas = Math.max(0, parseInt(document.getElementById("limiteExcursion").value) || 0);
   const activo_web = document.getElementById("activoExcursion").checked;
 
   const horariosInput = document.getElementById("horariosExcursion").value.trim();
@@ -750,6 +769,7 @@ async function guardarProducto(e) {
     adulto,
     nino,
     capacidad_maxima,
+    limite_reservas,
     activo_web,
     horarios
   };
@@ -877,6 +897,9 @@ async function editarProductos() {
             value="${p.capacidad_maxima || 0}"
             placeholder="Ej: 20"
             />
+
+            <label style="font-size:13px; color:#94a3b8;">Límite de reservas por horario (0 = sin límite)</label>
+            <input type="number" min="0" id="limite-${p.id}" value="${esc(p.limite_reservas || 0)}">
            
             <label style="font-size:13px; color:#94a3b8;">Horarios disponibles</label>
             <input
@@ -1068,6 +1091,8 @@ const fechas_bloqueadas = fechasInput
 const capacidad_maxima =
   parseInt(document.getElementById(`capacidad-${id}`)?.value) || 0;
 
+const limite_reservas = Math.max(0, parseInt(document.getElementById(`limite-${id}`)?.value) || 0);
+
 const proveedorSelect = document.getElementById(`proveedor-${id}`)?.value || "";
 const proveedor_id = proveedorSelect ? parseInt(proveedorSelect) : null;
 
@@ -1095,6 +1120,7 @@ try {
       hora_limite_reserva,
       fechas_bloqueadas,
       capacidad_maxima,
+      limite_reservas,
       en_promocion,
       precio_promo_adulto,
       precio_promo_nino,
@@ -1956,6 +1982,7 @@ async function guardarEdicionReserva(id) {
 
     const producto = (await fetchProductos()).find(p => p.id === reservaActualizada.producto_id);
     if (pasaDelMaximo(producto, reservaActualizada.adultos + reservaActualizada.ninos)) return;
+    if (!await confirmaCupo(producto, reservaActualizada.fecha, reservaActualizada.hora, id)) return;
 
     const { error } = await supabaseClient
       .from("reservas")
@@ -3901,6 +3928,7 @@ async function guardarReservaCatalogo(e) {
   };
 
   if (pasaDelMaximo(producto, reserva.adultos + reserva.ninos)) return;
+  if (!await confirmaCupo(producto, reserva.fecha, reserva.hora)) return;
 
   // Guardar también envía el voucher (tarda): sin esto, un doble clic crea dos reservas.
   const boton = e.target.querySelector('button[type="submit"]');
